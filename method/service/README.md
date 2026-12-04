@@ -84,6 +84,7 @@ The hook injects a pointer, not the database contents. The agent still must call
 ## Tool behavior and data integrity
 
 - `protocol_get`, `protocol_header`, and `protocol_search` read the current database revision.
+- `protocol_patch` replaces one exact, unique string (e.g. a stale host) without resending the body; same role, revision, normalization and audit path as `protocol_update`.
 - `protocol_update` requires an `expected_revision`, checks project role, normalizes the generated header, and creates the next revision and audit record in one transaction. Stale writes conflict instead of overwriting another editor.
 - `protocol_approve_phase` records an approval against an exact revision.
 - `protocol_set_phase_gate` (owner) turns the approval into a rule: with the gate on, `protocol_update` refuses to advance a phase without a current owner approval of the previous one.

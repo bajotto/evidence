@@ -314,6 +314,28 @@ def create_server(store: Store | None = None, token_verifier: TokenVerifier | No
         )
 
     @app.tool()
+    def protocol_patch(
+        project_slug: str,
+        old: str,
+        new: str,
+        expected_revision: int,
+        summary: str,
+    ) -> dict:
+        """Replace one exact, unique string in the protocol (e.g. a stale host) without resending the whole body.
+        Same role check, revision check, normalization and audit as protocol_update."""
+        subject, email, _ = _identity()
+        protocol = store.get_protocol(project_slug, subject)
+        if protocol["role"] not in {"owner", "editor"}:
+            raise AccessDenied("project edit access denied")
+        if not old:
+            raise ValueError("old must not be empty")
+        count = protocol["content"].count(old)
+        if count != 1:
+            raise ValueError(f"old must match exactly once, found {count}")
+        normalized = _protocol_file(project_slug, protocol["content"].replace(old, new), "normalize")
+        return store.update_protocol(project_slug, normalized, expected_revision, subject, summary, email)
+
+    @app.tool()
     def protocol_revision_history(project_slug: str, limit: int = 20) -> list[dict]:
         """List recent immutable revisions with author and timestamp."""
         subject, _, is_admin = _identity()

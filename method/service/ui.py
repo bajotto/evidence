@@ -67,6 +67,9 @@ BASE_JS = (
     "document.addEventListener('submit',e=>{const m=e.target.dataset&&e.target.dataset.confirm;if(m&&!confirm(m))e.preventDefault();});"
     "document.addEventListener('change',e=>{const t=e.target,id=t.dataset&&t.dataset.mask;"
     "if(id)document.getElementById(id).classList.toggle('masked',t.checked);});"
+    "document.addEventListener('click',e=>{const b=e.target.closest('button[data-all]');if(!b)return;"
+    "const c=[...b.form.querySelectorAll('input[type=checkbox]')],on=c.some(x=>!x.checked);"
+    "c.forEach(x=>x.checked=on);b.textContent=on?'Clear all':'Select all';});"
     "document.addEventListener('click',async e=>{const b=e.target.closest('button[data-copy]');if(!b)return;"
     "await navigator.clipboard.writeText(document.getElementById(b.dataset.copy).textContent);"
     "const t=b.textContent;b.textContent='Copied';setTimeout(()=>b.textContent=t,1500);});"
@@ -875,7 +878,8 @@ def register_ui(app, store: Store, public_url: str, google_client_id: str, googl
             crows = "".join(f"<span class='badge cat'>{e(c['category'])}</span> <small class='muted'>from {e(c['owner'])}</small> " for c in cshares)
             catbox = ("<article><header>What this project can read</header>"
                       "<p class='muted'>Tick a category and this project gets <strong>all your credentials in it</strong>, including ones you add later.</p>"
-                      + form_html("/ui/project/vault/categories", csrf, {"slug": slug}, "Save", True, f"<div class='checks'>{cboxes}</div>")
+                      + form_html("/ui/project/vault/categories", csrf, {"slug": slug}, "Save", True,
+                                  f"<div class='checks'>{cboxes}</div><button type='button' class='outline secondary' data-all>Select all</button>")
                       + (f"<p>{crows}</p>" if crows else "") + "</article>")
             loose = [s for s in store.vault_list(sess["sub"], True, None, include_unreadable=True) if slug not in s["projects"]]
             if loose:
