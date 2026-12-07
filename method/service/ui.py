@@ -640,14 +640,21 @@ def register_ui(app, store: Store, public_url: str, google_client_id: str, googl
     # ---- categories (admin) ------------------------------------------------
 
     def categories_page(sess, _f):
-        rows = "".join(f"<tr><td><span class='badge cat'>{e(c['name'])}</span></td><td>{e(c['description'])}</td></tr>"
-                       for c in store.list_categories())
+        cats = store.list_categories()
+        rows = "".join(f"<tr><td><span class='badge cat'>{e(c['name'])}</span></td><td>{e(c['description'])}</td></tr>" for c in cats)
         create = ("<details class='create'><summary role='button'>+ New category</summary>"
                   + form_html("/ui/categories", sess["csrf"], {}, "Add category", False,
                               "<input name='name' aria-label='Category name' placeholder='name (lowercase)' required pattern='[a-z0-9][a-z0-9-]*'> <input name='description' aria-label='Description' placeholder='Description'>")
                   + "</details>")
+        boxes = "".join(f"<label><input type='checkbox' name='cat' value='{e(c['name'])}'{' checked' if c['default_on_create'] else ''}> "
+                        f"<span>{e(c['name'])}</span></label>" for c in cats)
+        defaults = ("<article><h4>Defaults for new projects</h4><p class='muted'>A project added from now on takes its creator's secrets in the ticked "
+                    "categories. Each project's access can still be changed on its own page.</p>"
+                    + form_html("/ui/categories/defaults", sess["csrf"], {}, "Save defaults", True,
+                                f"<div class='checks'>{boxes}</div><button type='button' class='outline secondary' data-all>Select all</button>")
+                    + "</article>")
         body = (head("Categories", sub="Secrets are grouped into categories. Share a whole category with a project, and give non-owner members the categories they may read.")
-                + create + f"<table class='striped'><tr><th>Category</th><th>Description</th></tr>{rows}</table>")
+                + create + defaults + f"<table class='striped'><tr><th>Category</th><th>Description</th></tr>{rows}</table>")
         return page("Categories", body, sess["csrf"], admin=True)
 
     @app.custom_route("/ui/categories", methods=["GET"], include_in_schema=False)
@@ -657,6 +664,14 @@ def register_ui(app, store: Store, public_url: str, google_client_id: str, googl
     def category_create(sess, f):
         store.create_category(f.get("name", ""), f.get("description", ""))
         return back("/ui/categories", "category-created")
+
+    def category_defaults(sess, f):
+        store.set_default_categories(f.getlist("cat"), sess["sub"])
+        return back("/ui/categories", "saved")
+
+    @app.custom_route("/ui/categories/defaults", methods=["POST"], include_in_schema=False)
+    async def categories_defaults_post(request):
+        return await guarded(request, category_defaults, True)
 
     @app.custom_route("/ui/categories", methods=["POST"], include_in_schema=False)
     async def categories_post(request):

@@ -96,6 +96,9 @@ INSERT INTO secret_categories (name, description) VALUES
     ('infra', 'Servers, hosts, certificates')
 ON CONFLICT (name) DO NOTHING;
 
+-- Categories a new project takes by default from its creator (admin-configured and editable per project afterwards)
+ALTER TABLE secret_categories ADD COLUMN IF NOT EXISTS default_on_create BOOLEAN NOT NULL DEFAULT false;
+
 CREATE TABLE IF NOT EXISTS vault_secrets (
     id UUID PRIMARY KEY,
     project_id UUID NOT NULL REFERENCES projects(id) ON DELETE CASCADE,

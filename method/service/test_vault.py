@@ -119,7 +119,7 @@ class VaultStoreTests(unittest.TestCase):
     def tearDown(self):
         with self.store.connect() as conn:
             conn.execute("DELETE FROM vault_secrets WHERE name LIKE %s", (f"T{self.sfx}%",))
-            conn.execute("DELETE FROM projects WHERE slug = ANY(%s)", ([self.slug_a, self.slug_b],))
+            conn.execute("DELETE FROM projects WHERE slug = ANY(%s)", ([self.slug_a, self.slug_b, f"vd-{self.sfx}"],))
             conn.execute("DELETE FROM audit_events WHERE project_id IS NULL AND actor_subject IN "
                          "(SELECT subject FROM users WHERE email LIKE %s)", (f"%-{self.sfx}@v.test",))
             conn.execute("DELETE FROM users WHERE email LIKE %s", (f"%-{self.sfx}@v.test",))
@@ -161,6 +161,20 @@ class VaultStoreTests(unittest.TestCase):
         listed = {x["name"]: x for x in self.store.vault_list(self.owner)}
         self.assertEqual(sorted(listed[db]["projects"]), sorted([self.slug_a, self.slug_b]))
         self.assertEqual((listed[api]["projects"], listed[api]["users"]), ([], 1))
+
+    def test_default_categories_apply_to_new_projects_and_stay_editable(self):
+        slug = f"vd-{self.sfx}"
+        before = [c["name"] for c in self.store.list_categories() if c["default_on_create"]]
+        self.store.set_default_categories(["env", "infra"], self.owner)
+        try:
+            self.store.create_project(slug, "D", "# d\n", self.owner)
+        finally:
+            self.store.set_default_categories(before, self.owner)
+        self.assertEqual(sorted(c["category"] for c in self.store.project_category_shares(slug)), ["env", "infra"])
+        self.store.set_project_categories(slug, ["env"], self.owner)  # editable after the add
+        self.assertEqual([c["category"] for c in self.store.project_category_shares(slug)], ["env"])
+        with self.assertRaises(ValueError):
+            self.store.set_default_categories(["nope"], self.owner)
 
     def test_share_into_project_adds_without_dropping_other_shares(self):
         a, b = self.n("SA"), self.n("SB")
