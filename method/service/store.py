@@ -92,6 +92,12 @@ class Store:
                 "VALUES (%s, %s, 'protocol.created', 1)",
                 (project_id, actor),
             )
+            # startup default: the new project takes the creator's secrets in the default categories
+            conn.execute(
+                "INSERT INTO project_category_shares (project_id, category_id, owner_subject) "
+                "SELECT %s, id, %s FROM secret_categories WHERE default_on_create",
+                (project_id, actor),
+            )
         return {**project, "id": str(project["id"]), "revision": 1}
 
     def list_projects(self, subject: str, is_admin: bool = False) -> list[dict]:
@@ -663,7 +669,18 @@ class Store:
 
     def list_categories(self) -> list[dict]:
         with self.connect() as conn:
-            return conn.execute("SELECT id, name, description FROM secret_categories ORDER BY name").fetchall()
+            return conn.execute("SELECT id, name, description, default_on_create FROM secret_categories ORDER BY name").fetchall()
+
+    def set_default_categories(self, categories: list[str], actor: str) -> list[str]:
+        """Replace the set of categories new projects take by default (admin only; callers gate)."""
+        with self.connect() as conn:
+            found = conn.execute("SELECT name FROM secret_categories WHERE name = ANY(%s)", (list(categories),)).fetchall()
+            if len(found) != len(set(categories)):
+                raise ValueError("unknown category")
+            conn.execute("UPDATE secret_categories SET default_on_create = (name = ANY(%s))", (list(categories),))
+            conn.execute("INSERT INTO audit_events (project_id, actor_subject, event_type, details) VALUES (NULL, %s, 'categories.defaults_set', %s)",
+                         (actor, Jsonb({"categories": sorted(categories)})))
+        return sorted(categories)
 
     def create_category(self, name: str, description: str = "") -> dict:
         with self.connect() as conn:
