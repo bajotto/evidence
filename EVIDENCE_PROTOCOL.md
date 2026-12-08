@@ -31,12 +31,12 @@ This is the authoritative current-state summary. The full protocol body is the s
 No PROTOCOL-NOW block in the body — add one right after the header (START/END comment markers named PROTOCOL-NOW).
 
 ## Recent log (newest last, line numbers are real file lines)
-- 2026-09-26 — hypotheses status silently truncated on wrapped prose (line 441)
 - 2026-09-27 — psycopg3 rejected the container's conninfo (line 473)
 - 2026-09-27 — HTTPS-only issuer check broke loopback staging (line 489)
 - 2026-09-27 — LAN/HTTP URLs rejected outside loopback (line 504)
 - 2026-09-27 — Keycloak tokens arrived without `sub` (line 521)
 - 2026-09-27 — protocol body silently discarded on write (line 534)
+- 2026-12-08 — committed test always failed, unnoticed (line 549)
 
 ## Non-negotiable gates
 - Phase 1 is read-only discovery; Phase 2 must test 3–5 real cases.
@@ -48,7 +48,7 @@ No PROTOCOL-NOW block in the body — add one right after the header (START/END 
 - 1. Testable hypotheses (line 67)
 - 2. Phases (line 202)
 - 3. Incident log (line 339)
-- 4. Checklist for the next session (line 551)
+- 4. Checklist for the next session (line 564)
 
 ## Full-text search (do not read the whole body just to find one thing)
 Search tool installed with this hook: `/home/main/.claude/hooks/protocol-search.sh`.
@@ -545,6 +545,19 @@ full body → update rev2 → stale-update rejection → audit history).
 **Lesson:** this is the class of bug only an end-to-end write/read
 assertion catches — unit tests validated auth and store logic separately,
 but nothing asserted "the body I sent survives a round trip."
+
+### Incident: 2026-12-08 (l) — committed test always failed, unnoticed
+**What happened:** running `test_remote_service.py` during the
+listings-filter change showed `test_http_mcp_requires_bearer_and_reads_current_database_protocol`
+erroring with `UnboundLocalError: patch`, on unmodified committed code.
+**Root cause:** the same function later defines a nested `def patch(old,
+rev)` helper (added with the protocol_patch tests), which makes `patch`
+function-local for the whole scope — so the earlier `patch.dict(...)`
+call references the local before assignment.
+**Fixed by:** renaming the nested helper to `call_patch`; the test then
+passed, and the full suite went 74/74.
+**Lesson:** no CI means a test committed broken stays broken silently —
+the failure only surfaced because an unrelated change re-ran the suite.
 
 ---
 

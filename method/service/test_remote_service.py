@@ -271,13 +271,13 @@ class RemoteMcpHttpTests(unittest.TestCase):
                                  headers=headers)
             self.assertIn("synced", status.text)
 
-            def patch(old, rev):
+            def call_patch(old, rev):
                 return client.post("/mcp", json={"jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": {
                     "name": "protocol_patch", "arguments": {"project_slug": self.slug, "old": old, "new": "Patched marker.",
                                                             "expected_revision": rev, "summary": "patch test"}}}, headers=headers)
-            self.assertIn("exactly once", patch("no such text", 1).text)
-            self.assertIn("must not be empty", patch("", 1).text)
-            self.assertNotIn('"isError":true', patch("Protocol body marker.", 1).text.replace(" ", ""))
+            self.assertIn("exactly once", call_patch("no such text", 1).text)
+            self.assertIn("must not be empty", call_patch("", 1).text)
+            self.assertNotIn('"isError":true', call_patch("Protocol body marker.", 1).text.replace(" ", ""))
             self.assertIn("Patched marker.", self.store.get_protocol(self.slug, "http-test-owner")["content"])
 
 

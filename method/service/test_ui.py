@@ -176,6 +176,31 @@ class AdminUiTests(unittest.TestCase):
         self.assertIn("<h1>Secrets</h1>", html)
         self.assertIn("+ New secret", html)
 
+    def test_users_projects_and_categories_lists_carry_their_own_filters(self):
+        self.post("/ui/projects", {"slug": self.slug, "name": "Filterable"})
+        user = self.store.create_user(f"fp{self.sfx}@ui.test", "Filter Person", True)
+        self.post("/ui/categories", {"name": f"zz{self.sfx}", "description": "Filter cat"})
+        try:
+            self.as_user(self.admin_cookie)
+            plist = self.client.get("/ui/projects").text
+            self.assertIn("id='q'", plist)
+            self.assertIn("data-f='role'", plist)
+            self.assertIn(f"data-search='filterable {self.slug}' data-role='owner'", plist)
+            ulist = self.client.get("/ui/users").text
+            self.assertIn("id='q'", ulist)
+            self.assertIn("data-f='status'", ulist)
+            self.assertIn(f"data-search='fp{self.sfx}@ui.test filter person' data-status='active'", ulist)
+            clist = self.client.get("/ui/categories").text
+            self.assertIn("id='q'", clist)
+            self.assertIn(f"data-search='zz{self.sfx} filter cat'", clist)
+            self.as_user(self.member_cookie(user["subject"], user["email"], "fc"))
+            self.assertNotIn("id='q'", self.client.get("/ui/projects").text)  # empty list: no toolbar
+        finally:
+            with self.store.connect() as conn:
+                conn.execute("DELETE FROM secret_categories WHERE name = %s", (f"zz{self.sfx}",))
+                conn.execute("DELETE FROM audit_events WHERE actor_subject = %s", (user["subject"],))
+                conn.execute("DELETE FROM users WHERE subject = %s", (user["subject"],))
+
     def test_members_read_and_download_the_protocol_and_only_editors_edit_it(self):
         self.post("/ui/projects", {"slug": self.slug, "name": "Doc project"})
         reader = self.store.create_user(f"rd{self.sfx}@ui.test", "Reader", True)["subject"]

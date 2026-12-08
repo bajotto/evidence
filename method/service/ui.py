@@ -314,9 +314,30 @@ def register_ui(app, store: Store, public_url: str, google_client_id: str, googl
         "count.textContent=n+' of '+cards.length+' secret'+(cards.length===1?'':'s');}"
         "if(q){q.addEventListener('input',filter);cat.addEventListener('change',filter);proj.addEventListener('change',filter);}")
 
+    # Generic row filter for the table listings (users, projects, categories): a text box plus optional
+    # exact-match selects. Each select carries data-f naming the row dataset key it filters on.
+    FILTER_JS = (
+        "const q=document.getElementById('q'),items=[...document.querySelectorAll('[data-search]')],"
+        "count=document.getElementById('count'),sels=[...document.querySelectorAll('.toolbar select')];"
+        "function apply(){const t=(q.value||'').toLowerCase();let n=0;items.forEach(a=>{"
+        "const ok=(!t||a.dataset.search.includes(t))&&sels.every(s=>!s.value||a.dataset[s.dataset.f]===s.value);"
+        "a.hidden=!ok;if(ok)n++;});"
+        "count.textContent=n+' of '+items.length+' '+(items.length===1?count.dataset.one:count.dataset.many);}"
+        "q.addEventListener('input',apply);sels.forEach(x=>x.addEventListener('change',apply));")
+
     def head(title: str, actions: str = "", sub: str = "") -> str:
         return (f"<div class='page-head'><div><h1>{e(title)}</h1>{f'<p class=muted>{sub}</p>' if sub else ''}</div>"
                 f"<div class='page-actions'>{actions}</div></div>")
+
+    def pick(key: str, label: str, options) -> str:
+        return (f"<select data-f='{e(key)}' aria-label='{e(label)}'><option value=''>{e(label)}</option>"
+                + "".join(f"<option>{e(o)}</option>" for o in options) + "</select>")
+
+    def filter_bar(single: str, plural: str, total: int, placeholder: str, selects: str = "") -> str:
+        return (f"<div class='toolbar'><input id='q' type='search' placeholder='{e(placeholder)}' "
+                f"aria-label='Search'>{selects}</div>"
+                f"<p id='count' class='muted' data-one='{e(single)}' data-many='{e(plural)}'>"
+                f"{total} of {total} {e(single if total == 1 else plural)}</p>")
 
     def category_options(selected: str = "") -> str:
         return "".join(
@@ -567,8 +588,9 @@ def register_ui(app, store: Store, public_url: str, google_client_id: str, googl
 
     def users_page(sess, _form, notice: str = ""):
         csrf = sess["csrf"]
+        users = store.list_users(True)
         rows = ""
-        for u in store.list_users(True):
+        for u in users:
             sub = u["subject"]
             tokens = [t for t in store.list_tokens(sub, True) if not t["revoked_at"]]
             tok_html = "".join(
@@ -577,7 +599,9 @@ def register_ui(app, store: Store, public_url: str, google_client_id: str, googl
                 for t in tokens) or "<span class='muted'>none</span>"
             status = "<span class='badge off'>disabled</span>" if u["disabled"] else "<span class='badge ok'>active</span>"
             who = u['email'] or u['subject']
-            rows += (f"<tr><td><div class='usercell'><span class='avatar' aria-hidden='true'>{e(who[:1].upper())}</span>"
+            search = f"{who} {u['display_name'] or ''}".lower()
+            rows += (f"<tr data-search='{e(search)}' data-status='{'disabled' if u['disabled'] else 'active'}'>"
+                     f"<td><div class='usercell'><span class='avatar' aria-hidden='true'>{e(who[:1].upper())}</span>"
                      f"<div>{mail(who)}<br><small class='muted'>{e(u['display_name'] or '')}</small></div></div></td><td>{status}</td>"
                      f"<td>{tok_html}{form_html('/ui/users/token', csrf, {'subject': sub}, 'New Evidence secret', cls='outline')}</td><td class='row-actions'>"
                      f"{form_html('/ui/users/toggle', csrf, {'subject': sub, 'disabled': '0' if u['disabled'] else '1'}, 'Enable' if u['disabled'] else 'Disable', cls='outline')}"
@@ -587,8 +611,10 @@ def register_ui(app, store: Store, public_url: str, google_client_id: str, googl
                               "<input name='email' type='email' aria-label='Google email' placeholder='Google email' required> <input name='display_name' aria-label='Name' placeholder='Name'>")
                   + "<p class='muted'>They sign in with that Google account, then generate their own Evidence secret.</p></details>")
         body = (f"{notice}" + head("Users", sub="People who can sign in. Unknown Google accounts are refused.") + create
+                + filter_bar("user", "users", len(users), "Search by name or email",
+                             pick("status", "Any status", ("active", "disabled")))
                 + f"<table class='striped'><tr><th>User</th><th>Status</th><th>Evidence secrets</th><th></th></tr>{rows}</table>")
-        return page("Users", body, csrf, admin=True)
+        return page("Users", body, csrf, admin=True, script=FILTER_JS)
 
     @app.custom_route("/ui/users", methods=["GET"], include_in_schema=False)
     async def users_get(request):
@@ -641,7 +667,8 @@ def register_ui(app, store: Store, public_url: str, google_client_id: str, googl
 
     def categories_page(sess, _f):
         cats = store.list_categories()
-        rows = "".join(f"<tr><td><span class='badge cat'>{e(c['name'])}</span></td><td>{e(c['description'])}</td></tr>" for c in cats)
+        rows = "".join(f"<tr data-search='{e((c['name'] + ' ' + c['description']).lower())}'>"
+                       f"<td><span class='badge cat'>{e(c['name'])}</span></td><td>{e(c['description'])}</td></tr>" for c in cats)
         create = ("<details class='create'><summary role='button'>+ New category</summary>"
                   + form_html("/ui/categories", sess["csrf"], {}, "Add category", False,
                               "<input name='name' aria-label='Category name' placeholder='name (lowercase)' required pattern='[a-z0-9][a-z0-9-]*'> <input name='description' aria-label='Description' placeholder='Description'>")
@@ -653,9 +680,11 @@ def register_ui(app, store: Store, public_url: str, google_client_id: str, googl
                     + form_html("/ui/categories/defaults", sess["csrf"], {}, "Save defaults", True,
                                 f"<div class='checks'>{boxes}</div><button type='button' class='outline secondary' data-all>Select all</button>")
                     + "</article>")
+        toolbar = filter_bar("category", "categories", len(cats), "Search by name or description") if cats else ""
         body = (head("Categories", sub="Secrets are grouped into categories. Share a whole category with a project, and give non-owner members the categories they may read.")
-                + create + defaults + f"<table class='striped'><tr><th>Category</th><th>Description</th></tr>{rows}</table>")
-        return page("Categories", body, sess["csrf"], admin=True)
+                + create + defaults + toolbar
+                + f"<table class='striped'><tr><th>Category</th><th>Description</th></tr>{rows}</table>")
+        return page("Categories", body, sess["csrf"], admin=True, script=FILTER_JS if cats else "")
 
     @app.custom_route("/ui/categories", methods=["GET"], include_in_schema=False)
     async def categories_get(request):
@@ -681,12 +710,14 @@ def register_ui(app, store: Store, public_url: str, google_client_id: str, googl
 
     def projects_page(sess, _f):
         csrf, admin = sess["csrf"], sess["admin"]
+        projects = store.list_projects(sess["sub"], admin)
         rows = ""
-        for p in store.list_projects(sess["sub"], admin):
+        for p in projects:
             role = f"<span class='badge ok'>{e(p['role'])}</span>" if p["role"] else "<span class='badge'>admin view</span>"
             manage = (f"<a role='button' class='outline secondary compact' href='/ui/project?slug={e(urllib.parse.quote(p['slug']))}'>Manage</a>"
                       if admin else "")
-            rows += (f"<tr><td><a href='/ui/protocol?slug={e(urllib.parse.quote(p['slug']))}'><strong>{e(p['name'])}</strong></a>"
+            rows += (f"<tr data-search='{e((p['name'] + ' ' + p['slug']).lower())}' data-role='{e(p['role'] or 'admin view')}'>"
+                     f"<td><a href='/ui/protocol?slug={e(urllib.parse.quote(p['slug']))}'><strong>{e(p['name'])}</strong></a>"
                      f"<br><small class='muted'>{e(p['slug'])}</small></td><td>{role}</td>"
                      f"<td>revision {p['revision']}<br><small class='muted'>{e(str(p['updated_at'])[:10])}</small></td>"
                      f"<td class='row-actions'><a role='button' class='compact' href='/ui/protocol?slug={e(urllib.parse.quote(p['slug']))}'>Protocol</a> {manage}</td></tr>")
@@ -696,9 +727,13 @@ def register_ui(app, store: Store, public_url: str, google_client_id: str, googl
                   + "</details>") if admin else ""
         empty = ("<article class='empty'><h3>No projects yet</h3><p class='muted'>Add a repository from your terminal with an AI agent: "
                  "the prompt is on the <a href='/ui/token'>Evidence secret</a> page. The project appears here once it is registered.</p></article>")
+        toolbar = (filter_bar("project", "projects", len(projects), "Search by name or slug",
+                              pick("role", "Any role", sorted({p["role"] or "admin view" for p in projects})))
+                   if rows else "")
         body = (head("Projects", sub="Each project keeps its protocol here: read it, download it, edit it and see its history.") + create
+                + toolbar
                 + (f"<table class='striped'><tr><th>Project</th><th>Your role</th><th>Protocol</th><th></th></tr>{rows}</table>" if rows else empty))
-        return page("Projects", body, csrf, admin=admin)
+        return page("Projects", body, csrf, admin=admin, script=FILTER_JS if rows else "")
 
     @app.custom_route("/ui/projects", methods=["GET"], include_in_schema=False)
     async def projects_get(request):
