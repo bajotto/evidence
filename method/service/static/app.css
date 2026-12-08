@@ -221,7 +221,7 @@ button:active, a[role="button"]:active { transform: translateY(1px); }
 .flash::before { content: "\2713"; font-weight: 700; margin-right: .6rem; }
 
 /* secrets */
-.toolbar input[type="search"] { padding-inline-start: 1.1rem; border-radius: 999px; }
+.toolbar input[type="search"] { border-radius: 999px; }
 .secret .sname { letter-spacing: .01em; }
 .secret .meta { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem .35rem; }
 .secret .meta .badge { margin-right: 0; }
