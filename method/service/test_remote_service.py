@@ -280,6 +280,62 @@ class RemoteMcpHttpTests(unittest.TestCase):
             self.assertNotIn('"isError":true', call_patch("Protocol body marker.", 1).text.replace(" ", ""))
             self.assertIn("Patched marker.", self.store.get_protocol(self.slug, "http-test-owner")["content"])
 
+    def test_agent_is_told_about_and_can_research_granted_projects(self):
+        """Header names the other projects and how to use them; discovery, search and read then work; no grant, no hint."""
+        other = "http-other-" + uuid.uuid4().hex[:12]
+        marker = "ZEBRA-" + uuid.uuid4().hex[:8]
+        self.store.create_project(other, "Other project", f"# Other\n\nThe staging host is {marker}.\n", "http-other-owner")
+        env = {"MCP_OIDC_ISSUER_URL": "https://issuer.example", "MCP_OIDC_AUDIENCE": "evidence-mcp",
+               "MCP_PUBLIC_URL": "https://mcp.example.test/mcp", "MCP_ALLOWED_HOSTS": "testserver"}
+        with patch.dict(os.environ, env):
+            app = create_server(self.store, StaticTestVerifier()).streamable_http_app()
+        headers = {"Accept": "application/json, text/event-stream", "MCP-Protocol-Version": "2024-11-05",
+                   "Content-Type": "application/json", "Authorization": "Bearer valid-test-token"}
+        n = iter(range(10, 100))
+
+        def tool(client, name, **args):
+            r = client.post("/mcp", json={"jsonrpc": "2.0", "id": next(n), "method": "tools/call",
+                                          "params": {"name": name, "arguments": args}}, headers=headers)
+            self.assertEqual(r.status_code, 200, r.text)
+            return r.json()["result"]
+
+        try:
+            with TestClient(app) as client:
+                client.post("/mcp", headers=headers, json={"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+                    "protocolVersion": "2024-11-05", "capabilities": {}, "clientInfo": {"name": "t", "version": "1"}}})
+                # Without a grant: no hint in the header, nothing listed, the other project is closed.
+                own = str(tool(client, "protocol_header", project_slug=self.slug))
+                self.assertNotIn("Other projects you may research", own)
+                self.assertNotIn(other, str(tool(client, "protocol_research_projects")))
+                self.assertTrue(tool(client, "protocol_get", project_slug=other).get("isError"))
+                # Grant: the project of this user may now research the other one.
+                self.store.set_research_targets(self.slug, [other], "http-test-owner", True)
+                own = str(tool(client, "protocol_header", project_slug=self.slug))
+                self.assertIn("Other projects you may research", own)
+                self.assertIn(other, own)  # names the project, so the agent knows where to look
+                for hint in ("protocol_header", "protocol_search", "vault_get"):
+                    self.assertIn(hint, own)  # and how
+                self.assertIn(other, str(tool(client, "protocol_research_projects")))
+                # Step 1: header of the other project (its own header does not recurse into a research list).
+                other_header = tool(client, "protocol_header", project_slug=other)
+                self.assertFalse(other_header.get("isError"), other_header)
+                self.assertNotIn("Other projects you may research", str(other_header))
+                # Step 2: search its content for the information.
+                found = str(tool(client, "protocol_search", project_slug=other, mode="grep", pattern="staging host"))
+                self.assertIn(marker, found)
+                self.assertIn(marker, str(tool(client, "protocol_get", project_slug=other)))
+                # Read-only: writes and member data stay closed.
+                self.assertTrue(tool(client, "protocol_update", project_slug=other, content="x", expected_revision=1,
+                                     summary="no").get("isError"))
+                self.assertTrue(tool(client, "protocol_members_list", project_slug=other).get("isError"))
+                # And the REST header the session hook uses carries the same instruction.
+                rest = client.get(f"/api/protocol/header?project={self.slug}", headers={"Authorization": "Bearer valid-test-token"})
+                self.assertIn(other, rest.text)
+        finally:
+            with self.store.connect() as conn:
+                conn.execute("DELETE FROM projects WHERE slug = %s", (other,))
+                conn.execute("DELETE FROM users WHERE subject = 'http-other-owner'")
+
 
 if __name__ == "__main__":
     unittest.main()

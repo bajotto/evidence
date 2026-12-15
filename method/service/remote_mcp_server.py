@@ -86,6 +86,24 @@ def _identity() -> tuple[str, str | None, bool]:
 _HEADER_CACHE: dict[tuple[str, str], str] = {}
 
 
+def research_note(projects: list[dict]) -> str:
+    """Instruction appended to a project's header when its members may read other projects."""
+    if not projects:
+        return ""
+    lines = [f"- `{p['slug']}` ({p['name']}, revision {p['revision']})" for p in projects]
+    return (
+        "\n\n## Other projects you may research (read-only)\n"
+        "You also have read access to the projects below. When the answer is not in this project, or the task touches "
+        "shared infrastructure or history, look there before guessing or asking the user:\n"
+        + "\n".join(lines) + "\n"
+        "1. Read each candidate's header: `protocol_header` with its `project_slug`.\n"
+        "2. Search inside it: `protocol_search` (modes `grep`, `hypotheses`, `incidents`, `phase`) with that `project_slug`; "
+        "use `protocol_get` only for the whole body.\n"
+        "3. Secrets of those projects: `vault_list` / `vault_get` with that `project_slug`; use values programmatically and never print them.\n"
+        "You cannot edit them. Say which project a finding came from. `protocol_research_projects` lists this set again."
+    )
+
+
 def _protocol_file(slug: str, content: str, command: str, *args: str) -> str:
     if not SLUG_RE.fullmatch(slug):
         raise ValueError("invalid project slug")
@@ -173,7 +191,9 @@ def create_server(store: Store | None = None, token_verifier: TokenVerifier | No
         raise RuntimeError("MCP_ALLOWED_HOSTS must contain the public host name")
     app = FastMCP(
         "Evidence",
-        instructions="Read and update the authenticated user's central Evidence project protocols.",
+        instructions=("Read and update the authenticated user's central Evidence project protocols. Some projects also grant "
+                      "read-only research access to other projects: call `protocol_research_projects` to see them, read their "
+                      "headers, then search their content and vault when your own project does not hold the answer."),
         token_verifier=verifier,
         auth=AuthSettings(
             issuer_url=AnyUrl(issuer),
@@ -228,7 +248,7 @@ def create_server(store: Store | None = None, token_verifier: TokenVerifier | No
 
     @app.tool()
     def protocol_get(project_slug: str) -> dict:
-        """Read the current authoritative protocol and revision for an accessible project."""
+        """Read the current authoritative protocol and revision for your project, or for a project listed by protocol_research_projects."""
         subject, _, is_admin = _identity()
         protocol = store.get_protocol(project_slug, subject, is_admin, research=True)
         store.touch_read(project_slug, subject, protocol["revision"], "mcp")
@@ -250,8 +270,16 @@ def create_server(store: Store | None = None, token_verifier: TokenVerifier | No
         return {
             "project_slug": project_slug,
             "revision": protocol["revision"],
-            "header": _protocol_file(project_slug, protocol["content"], "header"),
+            "header": _protocol_file(project_slug, protocol["content"], "header")
+            + research_note(store.research_projects(subject) if protocol["role"] else []),
         }
+
+    @app.tool()
+    def protocol_research_projects() -> list[dict]:
+        """Projects you may read (never edit) besides your own: slug, name, revision. Read their header with
+        protocol_header, search them with protocol_search, and read their secrets with vault_list/vault_get using project_slug."""
+        subject, _, _ = _identity()
+        return store.research_projects(subject)
 
     @app.tool()
     def protocol_sync_status(project_slug: str) -> dict:
@@ -266,7 +294,7 @@ def create_server(store: Store | None = None, token_verifier: TokenVerifier | No
         pattern: str = "",
         phase_number: str = "",
     ) -> dict:
-        """Search hypotheses, incidents, a phase, or body text in the current database revision."""
+        """Search hypotheses, incidents, a phase, or body text in the current database revision. Works on your projects and on those listed by protocol_research_projects."""
         if mode not in {"hypotheses", "incidents", "phase", "grep"}:
             raise ValueError("mode must be hypotheses, incidents, phase, or grep")
         if mode == "phase" and not phase_number.isdigit():
@@ -470,7 +498,9 @@ def create_server(store: Store | None = None, token_verifier: TokenVerifier | No
             protocol = store.get_protocol(slug, token.subject, False, research=True)
             store.touch_read(slug, token.subject, protocol["revision"], "hook")
             return {"project_slug": slug, "name": protocol["name"], "revision": protocol["revision"],
-                    "updated_at": protocol["updated_at"].isoformat(), "header": _protocol_file(slug, protocol["content"], "header")}
+                    "updated_at": protocol["updated_at"].isoformat(),
+                    "header": _protocol_file(slug, protocol["content"], "header")
+                    + research_note(store.research_projects(token.subject) if protocol["role"] else [])}
 
         try:
             return JSONResponse(await asyncio.to_thread(build), headers={"Cache-Control": "no-store"})

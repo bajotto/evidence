@@ -137,6 +137,16 @@ class Store:
             "ON m.project_id = r.project_id AND m.subject = %s WHERE r.target_project_id = %s",
             (subject, target_id)).fetchone() is not None
 
+    def research_projects(self, subject: str) -> list[dict]:
+        """Projects the subject may read only through research access (not ones they belong to)."""
+        with self.connect() as conn:
+            return [dict(r) for r in conn.execute(
+                "SELECT DISTINCT t.slug, t.name, d.revision FROM project_memberships m "
+                "JOIN project_research_access r ON r.project_id = m.project_id "
+                "JOIN projects t ON t.id = r.target_project_id JOIN protocols d ON d.project_id = t.id "
+                "WHERE m.subject = %s AND NOT EXISTS (SELECT 1 FROM project_memberships x "
+                "WHERE x.project_id = t.id AND x.subject = %s) ORDER BY t.slug", (subject, subject)).fetchall()]
+
     def research_targets(self, slug: str) -> list[str]:
         """Slugs of the projects that members of `slug` may read."""
         with self.connect() as conn:
