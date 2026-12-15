@@ -230,7 +230,7 @@ def create_server(store: Store | None = None, token_verifier: TokenVerifier | No
     def protocol_get(project_slug: str) -> dict:
         """Read the current authoritative protocol and revision for an accessible project."""
         subject, _, is_admin = _identity()
-        protocol = store.get_protocol(project_slug, subject, is_admin)
+        protocol = store.get_protocol(project_slug, subject, is_admin, research=True)
         store.touch_read(project_slug, subject, protocol["revision"], "mcp")
         return {
             "project_id": protocol["id"],
@@ -245,7 +245,7 @@ def create_server(store: Store | None = None, token_verifier: TokenVerifier | No
     def protocol_header(project_slug: str) -> dict:
         """Read the generated header for the latest database revision."""
         subject, _, is_admin = _identity()
-        protocol = store.get_protocol(project_slug, subject, is_admin)
+        protocol = store.get_protocol(project_slug, subject, is_admin, research=True)
         store.touch_read(project_slug, subject, protocol["revision"], "mcp")
         return {
             "project_slug": project_slug,
@@ -276,7 +276,7 @@ def create_server(store: Store | None = None, token_verifier: TokenVerifier | No
         if len(pattern) > 256:
             raise ValueError("pattern exceeds 256 characters")
         subject, _, is_admin = _identity()
-        protocol = store.get_protocol(project_slug, subject, is_admin)
+        protocol = store.get_protocol(project_slug, subject, is_admin, research=True)
         store.touch_read(project_slug, subject, protocol["revision"], "mcp")
         args = [mode]
         if mode == "phase":
@@ -467,7 +467,7 @@ def create_server(store: Store | None = None, token_verifier: TokenVerifier | No
             return JSONResponse({"error": "invalid token"}, status_code=401)
 
         def build() -> dict:
-            protocol = store.get_protocol(slug, token.subject, False)
+            protocol = store.get_protocol(slug, token.subject, False, research=True)
             store.touch_read(slug, token.subject, protocol["revision"], "hook")
             return {"project_slug": slug, "name": protocol["name"], "revision": protocol["revision"],
                     "updated_at": protocol["updated_at"].isoformat(), "header": _protocol_file(slug, protocol["content"], "header")}

@@ -890,6 +890,9 @@ def register_ui(app, store: Store, public_url: str, google_client_id: str, googl
     async def projects_post(request):
         return await guarded(request, project_create, True)
 
+    RESEARCH_JS = ("const rq=document.getElementById('rq');if(rq)rq.addEventListener('input',()=>{const t=rq.value.toLowerCase();"
+                   "document.querySelectorAll('#rt label').forEach(l=>l.hidden=!!t&&!l.dataset.t.includes(t));});")
+
     def project_page(slug: str):
         def render(sess, _f):
             csrf = sess["csrf"]
@@ -938,11 +941,23 @@ def register_ui(app, store: Store, public_url: str, google_client_id: str, googl
                 stable += ("<details class='create'><summary role='button'>+ Share single secrets</summary>"
                            + form_html("/ui/project/vault/share", csrf, {"slug": slug}, "Share selected", False, f"<div class='checks'>{picks}</div>")
                            + "</details>")
+            granted_t = set(store.research_targets(slug))
+            tboxes = "".join(
+                f"<label data-t='{e((o['slug'] + ' ' + o['name']).lower())}'><input type='checkbox' name='target' value='{e(o['slug'])}'"
+                f"{' checked' if o['slug'] in granted_t else ''}> {e(o['slug'])} <small class='muted'>{e(o['name'])}</small></label>"
+                for o in store.list_projects(sess["sub"], True) if o["slug"] != slug)
+            researchbox = ("<article><header>Research other projects</header>"
+                           "<p class='muted'>Members of this project can <strong>read</strong> the protocol and vault of the projects ticked here "
+                           "(never edit them). Everything in the other project's vault is readable, whatever its categories.</p>"
+                           + form_html("/ui/project/research", csrf, {"slug": slug}, "Save", True,
+                                       "<input id='rq' type='search' placeholder='Search projects' aria-label='Search projects'>"
+                                       f"<div class='checks' id='rt'>{tboxes}</div>")
+                           + "</article>") if tboxes else ""
             audit = "".join(
                 f"<tr><td>{e(a['created_at'][:19].replace('T', ' '))}</td><td>{e(a['event_type'])}</td>"
                 f"<td><small class='muted'>{e(json.dumps(a['details'])) if a['details'] else ''}</small></td></tr>" for a in store.list_audit(slug, sess["sub"], 30, True))
             body = (f"<p><a href='/ui/projects'>&larr; Projects</a></p>" + head(slug, f"<a role='button' href='/ui/protocol?slug={e(urllib.parse.quote(slug))}'>Protocol</a>")
-                    + catbox
+                    + catbox + researchbox
                     + f"<article><header>Secrets this project reads "
                       f"<a role='button' class='compact' href='/ui/secret/new?project={e(urllib.parse.quote(slug))}'>+ New secret</a></header>{stable}</article>"
                     + f"<article><header>Members and secret access</header>"
@@ -950,7 +965,7 @@ def register_ui(app, store: Store, public_url: str, google_client_id: str, googl
                       "What the project holds is set in the sections above.</p>" + add_member
                     + f"<table class='striped'><tr><th>Member</th><th>Protocol</th><th>Secrets they can read (by category)</th><th></th></tr>{mrows}</table></article>"
                     + f"<article><header>Activity</header><table class='striped'><tr><th>When</th><th>Event</th><th>Details</th></tr>{audit}</table></article>")
-            return page(slug, body, csrf, admin=True)
+            return page(slug, body, csrf, admin=True, script=RESEARCH_JS)
         return render
 
     @app.custom_route("/ui/project", methods=["GET"], include_in_schema=False)
@@ -981,6 +996,10 @@ def register_ui(app, store: Store, public_url: str, google_client_id: str, googl
     @app.custom_route("/ui/project/vault/categories", methods=["POST"], include_in_schema=False)
     async def vault_categories(request):
         return await project_action(lambda s, f: store.set_project_categories(f["slug"], f.getlist("cat"), s["sub"], True), "shared")(request)
+
+    @app.custom_route("/ui/project/research", methods=["POST"], include_in_schema=False)
+    async def research_set(request):
+        return await project_action(lambda s, f: store.set_research_targets(f["slug"], f.getlist("target"), s["sub"], True), "saved")(request)
 
     @app.custom_route("/ui/project/vault/share", methods=["POST"], include_in_schema=False)
     async def vault_share(request):

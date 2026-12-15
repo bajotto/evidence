@@ -114,7 +114,8 @@ class Store:
             rows = conn.execute(query, params).fetchall()
         return [{**row, "id": str(row["id"])} for row in rows]
 
-    def get_protocol(self, slug: str, subject: str, is_admin: bool = False) -> dict:
+    def get_protocol(self, slug: str, subject: str, is_admin: bool = False, research: bool = False) -> dict:
+        """research=True also lets members of a project granted research access read it (read-only callers only)."""
         with self.connect() as conn:
             row = conn.execute(
                 "SELECT p.id, p.slug, p.name, d.content, d.revision, d.updated_at, m.role "
@@ -123,11 +124,44 @@ class Store:
                 "WHERE p.slug = %s",
                 (subject, slug),
             ).fetchone()
-        if row is None:
-            raise ProjectNotFound("project not found")
-        if not is_admin and row["role"] is None:
-            raise AccessDenied("project access denied")
+            if row is None:
+                raise ProjectNotFound("project not found")
+            if not is_admin and row["role"] is None and not (
+                    research and self._research_allowed(conn, subject, row["id"])):
+                raise AccessDenied("project access denied")
         return {**row, "id": str(row["id"])}
+
+    def _research_allowed(self, conn, subject: str, target_id) -> bool:
+        return conn.execute(
+            "SELECT 1 FROM project_research_access r JOIN project_memberships m "
+            "ON m.project_id = r.project_id AND m.subject = %s WHERE r.target_project_id = %s",
+            (subject, target_id)).fetchone() is not None
+
+    def research_targets(self, slug: str) -> list[str]:
+        """Slugs of the projects that members of `slug` may read."""
+        with self.connect() as conn:
+            return [r["slug"] for r in conn.execute(
+                "SELECT t.slug FROM project_research_access r JOIN projects p ON p.id = r.project_id "
+                "JOIN projects t ON t.id = r.target_project_id WHERE p.slug = %s ORDER BY t.slug", (slug,)).fetchall()]
+
+    def set_research_targets(self, slug: str, targets: list[str], actor: str, is_admin: bool = False) -> list[str]:
+        """Replace the projects `slug` may read. Admin only: it widens who can see other projects' data."""
+        if not is_admin:
+            raise AccessDenied("only admins can grant cross-project access")
+        wanted = sorted(set(targets) - {slug})
+        with self.connect() as conn:
+            self._ensure_user(conn, actor)
+            rows = conn.execute("SELECT id, slug FROM projects WHERE slug = ANY(%s)", ([slug, *wanted],)).fetchall()
+            ids = {r["slug"]: r["id"] for r in rows}
+            if slug not in ids or set(wanted) - set(ids):
+                raise ProjectNotFound("project not found")
+            conn.execute("DELETE FROM project_research_access WHERE project_id = %s", (ids[slug],))
+            for t in wanted:
+                conn.execute("INSERT INTO project_research_access (project_id, target_project_id) VALUES (%s, %s)",
+                             (ids[slug], ids[t]))
+            conn.execute("INSERT INTO audit_events (project_id, actor_subject, event_type, details) "
+                         "VALUES (%s, %s, 'project.research_access_set', %s)", (ids[slug], actor, Jsonb({"targets": wanted})))
+        return wanted
 
     def update_protocol(
         self,
@@ -761,6 +795,11 @@ class Store:
             return True
         if conn.execute("SELECT 1 FROM secret_user_shares WHERE secret_id = %s AND subject = %s",
                         (secret["id"], actor)).fetchone():
+            return True
+        if conn.execute(  # research access: members of a granted project read everything in the target's scope
+                "SELECT 1 FROM project_secret_scope sp JOIN project_research_access r ON r.target_project_id = sp.project_id "
+                "JOIN project_memberships m ON m.project_id = r.project_id AND m.subject = %s WHERE sp.secret_id = %s",
+                (actor, secret["id"])).fetchone():
             return True
         return conn.execute(
             "SELECT 1 FROM project_secret_scope sp JOIN project_memberships m "

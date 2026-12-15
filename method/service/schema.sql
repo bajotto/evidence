@@ -166,3 +166,11 @@ CREATE TABLE IF NOT EXISTS protocol_reads (
     read_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     PRIMARY KEY (project_id, subject)
 );
+
+-- Members of project_id may read (never write) the protocol and vault of target_project_id.
+CREATE TABLE IF NOT EXISTS project_research_access (
+    project_id UUID NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    target_project_id UUID NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    PRIMARY KEY (project_id, target_project_id),
+    CHECK (project_id <> target_project_id)
+);

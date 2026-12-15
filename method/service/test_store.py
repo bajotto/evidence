@@ -31,6 +31,46 @@ class StoreIntegrationTests(unittest.TestCase):
             conn.execute("DELETE FROM projects WHERE slug = ANY(%s)", (self.slugs,))
             conn.execute("DELETE FROM users WHERE subject = ANY(%s)", (self.subjects + [self.reader, self.editor],))
 
+    def test_research_access_is_read_only_and_admin_set(self):
+        a, b, member = self.slugs[1], self.slugs[2], self.reader
+        self.store.add_member(a, member, "reader", self.subjects[1])
+        with self.assertRaises(AccessDenied):
+            self.store.get_protocol(b, member, research=True)
+        with self.assertRaises(AccessDenied):
+            self.store.set_research_targets(a, [b], self.subjects[1], False)
+        self.store.set_research_targets(a, [b, a], self.subjects[1], True)
+        self.assertEqual(self.store.research_targets(a), [b])
+        self.assertEqual(self.store.get_protocol(b, member, research=True)["slug"], b)
+        with self.assertRaises(AccessDenied):  # plain reads, listing and writes stay closed
+            self.store.get_protocol(b, member)
+        with self.assertRaises(AccessDenied):
+            self.store.update_protocol(b, "x", 1, member, "nope")
+        with self.assertRaises(AccessDenied):  # direction matters
+            self.store.get_protocol(a, self.subjects[2], research=True)
+        self.store.set_research_targets(a, [], self.subjects[1], True)
+        with self.assertRaises(AccessDenied):
+            self.store.get_protocol(b, member, research=True)
+
+    def test_research_access_reads_target_vault(self):
+        os.environ["VAULT_MASTER_KEY"] = "QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVowMTIzNDU="  # test-only key
+        a, b, member, owner_b = self.slugs[1], self.slugs[2], self.reader, self.subjects[2]
+        name = f"RESEARCH_{uuid.uuid4().hex[:8].upper()}"
+        self.store.add_member(a, member, "reader", self.subjects[1])
+        self.store.vault_put(name, "infra", "v1", owner_b, project_slug=b)
+        try:
+            with self.assertRaises(AccessDenied):
+                self.store.vault_get(name, member, b)
+            self.store.set_research_targets(a, [b], self.subjects[1], True)
+            self.assertEqual(self.store.vault_get(name, member, b), "v1")
+            self.assertEqual([x["name"] for x in self.store.vault_list(member, False, b)], [name])
+            self.store.set_research_targets(a, [], self.subjects[1], True)
+            with self.assertRaises(AccessDenied):
+                self.store.vault_get(name, member, b)
+        finally:
+            self.store.vault_delete(name, owner_b)
+            with self.store.connect() as conn:  # vault audit rows have no project, so nothing cascades them
+                conn.execute("DELETE FROM audit_events WHERE actor_subject = %s AND project_id IS NULL", (owner_b,))
+
     def test_project_isolation_roles_revision_conflict_and_audit(self):
         self.assertEqual(len(self.store.list_projects(self.reader)), 1)
         protocol = self.store.get_protocol(self.slugs[0], self.reader)
