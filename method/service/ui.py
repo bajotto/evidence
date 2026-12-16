@@ -65,7 +65,6 @@ FLASH = {"created": "Secret created.", "saved": "Changes saved.", "shared": "Sha
          "protocol-saved": "Protocol saved as a new revision.", "contact-created": "Contact added.",
          "contact-deleted": "Contact deleted."}
 BASE_JS = (
-    "document.addEventListener('click',e=>{document.querySelectorAll('details.apps[open]').forEach(d=>{if(!d.contains(e.target))d.removeAttribute('open');});});"
     "document.addEventListener('submit',e=>{const m=e.target.dataset&&e.target.dataset.confirm;if(m&&!confirm(m))e.preventDefault();});"
     "document.addEventListener('change',e=>{const t=e.target,id=t.dataset&&t.dataset.mask;"
     "if(id)document.getElementById(id).classList.toggle('masked',t.checked);});"
@@ -129,23 +128,18 @@ def page(title: str, body: str, csrf: str = "", status: int = 200, admin: bool =
         links = (link("secrets", "/ui/vault", "Secrets") + link("projects", "/ui/projects", "Projects")
                  + link("token", "/ui/token", "Evidence secret")
                  + (link("users", "/ui/users", "Users") + link("categories", "/ui/categories", "Categories") if admin else ""))
-        initial = e((sess.get("email") or "?")[:1].upper()) if sess else "?"
-        favorites = ("<p class='muted'>Your favorites</p><div class='apps-grid'>"
-                     "<a href='/ui/mail'><span class='tile'>@</span>Email</a>"
-                     "<a href='/ui/contacts'><span class='tile'>&#9786;</span>Contacts</a></div>")
-        grid = ("<details class='apps'><summary role='button' class='outline secondary' aria-label='Apps'>"
-                "<span aria-hidden='true'>&#8942;&#8942;&#8942;</span></summary>"
-                f"<div class='apps-panel'>{favorites}</div></details>")
-        avatar = ("<details class='apps'><summary role='button' class='avatar' aria-label='Account'>"
-                  f"<span aria-hidden='true'>{initial}</span></summary><div class='apps-panel'>"
-                  f"<div class='acct'><span class='avatar-lg' aria-hidden='true'>{initial}</span><div>"
-                  f"{mail(sess.get('email')) if sess else ''}<br><mark>{'admin' if admin else 'member'}</mark></div></div>"
-                  f"{favorites}"
-                  f"<form method='post' action='/ui/logout'><input type='hidden' name='csrf' value='{e(csrf)}'>"
-                  "<button class='outline secondary'>Log out</button></form></div></details>")
+        apps = ("<details class='apps'><summary role='button' class='outline secondary' aria-label='Apps'>"
+                "<span aria-hidden='true'>&#8942;&#8942;&#8942;</span></summary><div class='apps-panel'>"
+                "<p class='muted'>Your favorites</p><div class='apps-grid'>"
+                "<a href='/ui/mail'><span class='tile'>@</span>Email</a>"
+                "<a href='/ui/contacts'><span class='tile'>&#9786;</span>Contacts</a></div></div></details>")
+        who = (f"<li class='who'>{apps}</li><li class='who'>{mail(sess.get('email')) if sess else ''} "
+               f"<mark>{'admin' if admin else 'member'}</mark></li>")
+        logout = (f"<li><form class='inline' method='post' action='/ui/logout'>"
+                  f"<input type='hidden' name='csrf' value='{e(csrf)}'><button class='outline secondary'>Log out</button></form></li>")
         top = (f"<header class='app'><nav class='container'><ul><li><a href='/ui/vault'>"
                f"<img src='/ui/static/logo.png?v={ASSET_V}' alt='Evidence' height='40'></a></li></ul>"
-               f"<ul class='links'>{links}</ul><ul class='account'><li>{grid}</li><li>{avatar}</li></ul></nav></header>")
+               f"<ul class='links'>{links}</ul><ul class='account'>{who}{logout}</ul></nav></header>")
         flash = _FLASH.get()
         notice = f"<p class='flash' role='status'>{e(flash)}</p>" if flash else ""
         content = f"<a class='skip' href='#main'>Skip to content</a>{top}<main id='main' class='container'>{notice}{body}</main>"
