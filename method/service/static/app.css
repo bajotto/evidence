@@ -378,3 +378,24 @@ header.app .links a { padding: .4rem 1rem; }
 header.app nav.container { padding-left: 1.5rem; padding-right: 1.5rem; }
 header.app nav ul:first-of-type, header.app nav ul:last-of-type { margin-left: 0; margin-right: 0; }
 .checks label[hidden] { display: none; }
+
+/* app launcher (the grid button in the top bar), like Google's: a panel of favorite apps */
+.apps { position: relative; margin: 0; }
+.apps summary { list-style: none; padding: .35rem .7rem; border-radius: 999px; line-height: 1; letter-spacing: .1em; }
+.apps summary::-webkit-details-marker { display: none; }
+.apps-panel { position: absolute; right: 0; top: 115%; z-index: 30; width: 18rem; padding: 1rem; border-radius: 16px;
+  background: var(--pico-card-background-color); border: 1px solid var(--pico-muted-border-color); box-shadow: 0 8px 24px rgb(0 0 0 / .35); }
+.apps-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: .5rem; }
+.apps-grid a { display: block; padding: .5rem .25rem; border-radius: 12px; text-align: center; color: var(--pico-color); text-decoration: none; font-size: .9em; }
+.apps-grid a:hover { background: var(--pico-secondary-focus); }
+.apps-grid .tile { display: grid; place-items: center; width: 2.75rem; height: 2.75rem; margin: 0 auto .35rem; border-radius: 50%;
+  background: #4f46e5; color: #fff; font-weight: 700; font-size: 1.1rem; }
+
+/* recipient autocomplete (To, Cc, Bcc) */
+.recip { position: relative; }
+.suggest { position: absolute; left: 0; right: 0; top: 100%; z-index: 20; margin: .15rem 0 0; padding: .25rem 0; list-style: none;
+  max-height: 16rem; overflow: auto; background: var(--pico-card-background-color); border: 1px solid var(--pico-muted-border-color); border-radius: var(--pico-border-radius); }
+.suggest[hidden] { display: none; }
+.suggest li { padding: .4rem .75rem; cursor: pointer; }
+.suggest li[aria-selected="true"], .suggest li:hover { background: var(--pico-secondary-focus); }
+.suggest small { color: var(--pico-muted-color); }
