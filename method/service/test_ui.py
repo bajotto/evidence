@@ -113,6 +113,8 @@ class AdminUiTests(unittest.TestCase):
         vault = self.client.get("/ui/vault").text
         self.assertIn("href='/ui/mail'", vault)  # the launcher's favorites
         self.assertIn("href='/ui/contacts'", vault)
+        self.assertIn("aria-label='Account'", vault)  # the avatar opens the account menu
+        self.assertIn("action='/ui/logout'", vault)
 
         dest = f"destiny.{self.sfx}@ui.test"
         created = self.post("/ui/contacts", {"name": "Destiny Rivera", "email": dest}, cookie=cookie)

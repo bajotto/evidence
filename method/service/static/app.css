@@ -399,3 +399,14 @@ header.app nav ul:first-of-type, header.app nav ul:last-of-type { margin-left: 0
 .suggest li { padding: .4rem .75rem; cursor: pointer; }
 .suggest li[aria-selected="true"], .suggest li:hover { background: var(--pico-secondary-focus); }
 .suggest small { color: var(--pico-muted-color); }
+
+/* account avatar (top right): opens the account menu with the favorites and Log out */
+.apps summary { display: inline-flex; align-items: center; justify-content: center; width: auto; }
+.apps summary.avatar { width: 2.1rem; height: 2.1rem; padding: 0; border: 0; border-radius: 50%; color: #010727; font-weight: 700;
+  background: linear-gradient(135deg, #22d3ee, #8b5cf6); }
+.apps summary.avatar::after { display: none; }
+.acct { display: flex; gap: .75rem; align-items: center; margin-bottom: .75rem; }
+.avatar-lg { display: grid; place-items: center; flex: none; width: 3rem; height: 3rem; border-radius: 50%; color: #010727;
+  font-weight: 700; font-size: 1.3rem; background: linear-gradient(135deg, #22d3ee, #8b5cf6); }
+.apps-panel form { margin: .75rem 0 0; }
+.apps-panel form button { width: 100%; }
