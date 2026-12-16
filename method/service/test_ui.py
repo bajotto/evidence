@@ -97,50 +97,6 @@ class AdminUiTests(unittest.TestCase):
         self.assertIn("<mark>member</mark>", html)
         self.assertNotIn("/ui/users", html)
 
-    def test_contacts_are_private_suggested_for_recipients_and_launched_from_the_top_bar(self):
-        import time
-        sub = f"contacts-{self.sfx}"
-        mail_addr = f"owner-{self.sfx}@ui.test"
-        self.store.upsert_user(sub, mail_addr)
-        def drop_user():
-            with self.store.connect() as conn:
-                conn.execute("DELETE FROM users WHERE subject = %s", (sub,))  # cascades to the contacts
-
-        self.addCleanup(drop_user)
-        cookie = sign(SECRET, {"sub": sub, "email": mail_addr, "admin": False, "csrf": self.csrf, "exp": time.time() + 600})
-        self.client.cookies.clear()
-        self.client.cookies.set("evui", cookie, path="/ui")
-        vault = self.client.get("/ui/vault").text
-        self.assertIn("href='/ui/mail'", vault)  # the launcher's favorites
-        self.assertIn("href='/ui/contacts'", vault)
-
-        dest = f"destiny.{self.sfx}@ui.test"
-        created = self.post("/ui/contacts", {"name": "Destiny Rivera", "email": dest}, cookie=cookie)
-        self.assertIn("msg=contact-created", created.headers["location"])
-        self.assertEqual(self.post("/ui/contacts", {"email": dest.upper()}, cookie=cookie).status_code, 400)  # case-insensitive
-        self.assertEqual(self.post("/ui/contacts", {"email": "not-an-address"}, cookie=cookie).status_code, 400)
-
-        self.client.cookies.set("evui", cookie, path="/ui")
-        suggest = self.client.get("/ui/contacts/search?q=dest").json()["contacts"]
-        self.assertEqual(suggest, [{"email": dest, "name": "Destiny Rivera"}])
-        self.client.cookies.set("evui", self.admin_cookie, path="/ui")  # another user never sees this address
-        self.assertEqual(self.client.get("/ui/contacts/search?q=dest").json()["contacts"], [])
-        self.client.cookies.clear()
-        self.assertEqual(self.client.get("/ui/contacts/search?q=dest").status_code, 401)
-
-        self.client.cookies.set("evui", cookie, path="/ui")
-        page = self.client.get("/ui/contacts").text
-        self.assertIn("Destiny Rivera", page)
-        mail = self.client.get("/ui/mail").text
-        for field in ("name='to'", "name='cc'", "name='bcc'"):
-            self.assertIn(field, mail)
-        self.assertEqual(mail.count("data-recipients autocomplete"), 3)  # the script names the attribute too, not as a field
-        self.assertIn("/ui/contacts/search", mail)  # the nonce'd script that drives the suggestions
-
-        contact_id = self.store.list_contacts(sub)[0]["id"]
-        self.post("/ui/contacts/delete", {"id": contact_id}, cookie=cookie)
-        self.assertEqual(self.store.search_contacts(sub, "dest"), [])
-
     def test_asset_urls_are_versioned_so_a_cdn_never_serves_stale_css(self):
         import re as _re
         self.client.cookies.clear()

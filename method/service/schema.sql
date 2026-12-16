@@ -174,13 +174,3 @@ CREATE TABLE IF NOT EXISTS project_research_access (
     PRIMARY KEY (project_id, target_project_id),
     CHECK (project_id <> target_project_id)
 );
-
--- Personal address book: each user's own contacts, suggested while typing To, Cc and Bcc.
-CREATE TABLE IF NOT EXISTS contacts (
-    id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-    owner_subject TEXT NOT NULL REFERENCES users(subject) ON DELETE CASCADE,
-    email TEXT NOT NULL CHECK (position('@' IN email) > 1),
-    name TEXT NOT NULL DEFAULT '' CHECK (char_length(name) <= 200),
-    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
-);
-CREATE UNIQUE INDEX IF NOT EXISTS contacts_owner_email_key ON contacts (owner_subject, lower(email));

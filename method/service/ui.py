@@ -62,8 +62,7 @@ FLASH = {"created": "Secret created.", "saved": "Changes saved.", "shared": "Sha
          "revoked": "Evidence secret revoked.", "user-created": "User created.", "user-updated": "User updated.",
          "user-deleted": "User deleted.", "category-created": "Category added.", "project-created": "Project created.",
          "member-added": "Member added.", "member-removed": "Member removed.",
-         "protocol-saved": "Protocol saved as a new revision.", "contact-created": "Contact added.",
-         "contact-deleted": "Contact deleted."}
+         "protocol-saved": "Protocol saved as a new revision."}
 BASE_JS = (
     "document.addEventListener('submit',e=>{const m=e.target.dataset&&e.target.dataset.confirm;if(m&&!confirm(m))e.preventDefault();});"
     "document.addEventListener('change',e=>{const t=e.target,id=t.dataset&&t.dataset.mask;"
@@ -79,29 +78,7 @@ BASE_JS = (
     "body:new URLSearchParams({csrf:document.body.dataset.csrf,name:t.dataset.autoload})});"
     "if(r.ok){t.value=(await r.json()).value;t.defaultValue=t.value;}}finally{t.disabled=false;}});")
 NAV_FOR = (("/ui/vault", "secrets"), ("/ui/secret", "secrets"), ("/ui/token", "token"), ("/ui/users", "users"),
-           ("/ui/tokens", "users"), ("/ui/project", "projects"), ("/ui/protocol", "projects"), ("/ui/categories", "categories"),
-           ("/ui/contacts", "contacts"), ("/ui/mail", "mail"))
-# To, Cc and Bcc: while typing, suggest the signed-in user's contacts (GET /ui/contacts/search) and insert the chosen address.
-RECIPIENTS_JS = (
-    "document.querySelectorAll('input[data-recipients]').forEach(inp=>{"
-    "const list=inp.parentElement.querySelector('.suggest');let seq=0,items=[],active=-1;"
-    "const segment=()=>{const v=inp.value,i=v.lastIndexOf(',');return v.slice(i+1).trim();};"
-    "const close=()=>{list.hidden=true;list.replaceChildren();items=[];active=-1;};"
-    "const mark=()=>[...list.children].forEach((li,i)=>li.setAttribute('aria-selected',i===active?'true':'false'));"
-    "const pick=c=>{const v=inp.value,i=v.lastIndexOf(',')+1;inp.value=(i?v.slice(0,i)+' ':'')+c.email+', ';close();inp.focus();};"
-    "inp.addEventListener('input',async()=>{const text=segment(),my=++seq;if(!text){close();return;}"
-    "let r;try{r=await fetch('/ui/contacts/search?q='+encodeURIComponent(text),{credentials:'same-origin'});}catch(_){return;}"
-    "if(my!==seq||!r.ok)return;items=(await r.json()).contacts;list.replaceChildren(...items.map(c=>{"
-    "const li=document.createElement('li');li.setAttribute('role','option');const n=document.createElement('strong');"
-    "n.textContent=c.name||c.email;li.append(n);if(c.name){const m=document.createElement('small');m.textContent=' '+c.email;li.append(m);}"
-    "li.addEventListener('mousedown',ev=>{ev.preventDefault();pick(c);});return li;}));"
-    "active=-1;list.hidden=!items.length;});"
-    "inp.addEventListener('keydown',ev=>{if(list.hidden||!items.length)return;"
-    "if(ev.key==='ArrowDown'){ev.preventDefault();active=(active+1)%items.length;mark();}"
-    "else if(ev.key==='ArrowUp'){ev.preventDefault();active=(active-1+items.length)%items.length;mark();}"
-    "else if(ev.key==='Enter'&&active>=0){ev.preventDefault();pick(items[active]);}"
-    "else if(ev.key==='Escape')close();});"
-    "inp.addEventListener('blur',()=>setTimeout(close,100));});")
+           ("/ui/tokens", "users"), ("/ui/project", "projects"), ("/ui/protocol", "projects"), ("/ui/categories", "categories"))
 GOOGLE_G = (
     "<svg width='20' height='20' viewBox='0 0 48 48' aria-hidden='true'>"
     "<path fill='#EA4335' d='M24 9.5c3.5 0 6.6 1.2 9.1 3.6l6.8-6.8C35.8 2.4 30.3 0 24 0 14.6 0 6.5 5.4 2.6 13.2l7.9 6.1C12.4 13.6 17.7 9.5 24 9.5z'/>"
@@ -128,12 +105,7 @@ def page(title: str, body: str, csrf: str = "", status: int = 200, admin: bool =
         links = (link("secrets", "/ui/vault", "Secrets") + link("projects", "/ui/projects", "Projects")
                  + link("token", "/ui/token", "Evidence secret")
                  + (link("users", "/ui/users", "Users") + link("categories", "/ui/categories", "Categories") if admin else ""))
-        apps = ("<details class='apps'><summary role='button' class='outline secondary' aria-label='Apps'>"
-                "<span aria-hidden='true'>&#8942;&#8942;&#8942;</span></summary><div class='apps-panel'>"
-                "<p class='muted'>Your favorites</p><div class='apps-grid'>"
-                "<a href='/ui/mail'><span class='tile'>@</span>Email</a>"
-                "<a href='/ui/contacts'><span class='tile'>&#9786;</span>Contacts</a></div></div></details>")
-        who = (f"<li class='who'>{apps}</li><li class='who'>{mail(sess.get('email')) if sess else ''} "
+        who = (f"<li class='who'>{mail(sess.get('email')) if sess else ''} "
                f"<mark>{'admin' if admin else 'member'}</mark></li>")
         logout = (f"<li><form class='inline' method='post' action='/ui/logout'>"
                   f"<input type='hidden' name='csrf' value='{e(csrf)}'><button class='outline secondary'>Log out</button></form></li>")
@@ -733,78 +705,6 @@ def register_ui(app, store: Store, public_url: str, google_client_id: str, googl
     @app.custom_route("/ui/categories", methods=["POST"], include_in_schema=False)
     async def categories_post(request):
         return await guarded(request, category_create, True)
-
-    # ---- contacts and mail (every signed-in user; contacts are private to their owner) ----
-
-    def contacts_page(sess, _f):
-        csrf, contacts = sess["csrf"], store.list_contacts(sess["sub"])
-        rows = ""
-        for c in contacts:
-            delete = form_html("/ui/contacts/delete", csrf, {"id": c["id"]}, "Delete", True, "",
-                               "Delete this contact?", "outline secondary compact")
-            rows += (f"<tr data-search='{e((c['name'] + ' ' + c['email']).lower())}'>"
-                     f"<td><strong>{e(c['name']) or '<span class=muted>no name</span>'}</strong></td>"
-                     f"<td>{e(c['email'])}</td><td class='row-actions'>{delete}</td></tr>")
-        create = ("<details class='create'><summary role='button'>+ New contact</summary>"
-                  + form_html("/ui/contacts", csrf, {}, "Add contact", False,
-                              "<input name='name' aria-label='Name' placeholder='Name'> "
-                              "<input name='email' type='email' aria-label='Email' placeholder='name@example.com' required>")
-                  + "</details>")
-        empty = ("<article class='empty'><h3>No contacts yet</h3><p class='muted'>Add the people you write to. "
-                 "They are suggested in To, Cc and Bcc as you type.</p></article>")
-        toolbar = filter_bar("contact", "contacts", len(contacts), "Search by name or email") if contacts else ""
-        body = (head("Contacts", sub="Your personal address book. Addresses you type into To, Cc and Bcc are suggested from here.")
-                + create + toolbar
-                + (f"<table class='striped'><tr><th>Name</th><th>Email</th><th></th></tr>{rows}</table>" if rows else empty))
-        return page("Contacts", body, csrf, admin=sess["admin"], script=FILTER_JS if contacts else "")
-
-    @app.custom_route("/ui/contacts", methods=["GET"], include_in_schema=False)
-    async def contacts_get(request):
-        return await guarded(request, contacts_page, admin=False)
-
-    def contact_create(sess, f):
-        store.create_contact(sess["sub"], f.get("email", ""), f.get("name", ""))
-        return back("/ui/contacts", "contact-created")
-
-    @app.custom_route("/ui/contacts", methods=["POST"], include_in_schema=False)
-    async def contacts_post(request):
-        return await guarded(request, contact_create, True, admin=False)
-
-    def contact_delete(sess, f):
-        try:
-            contact_id = int(f.get("id", ""))
-        except ValueError:
-            raise ValueError("no such contact") from None
-        store.delete_contact(sess["sub"], contact_id)
-        return back("/ui/contacts", "contact-deleted")
-
-    @app.custom_route("/ui/contacts/delete", methods=["POST"], include_in_schema=False)
-    async def contacts_delete(request):
-        return await guarded(request, contact_delete, True, admin=False)
-
-    @app.custom_route("/ui/contacts/search", methods=["GET"], include_in_schema=False)
-    async def contacts_search(request: Request):
-        sess = session_of(request)
-        if sess is None:
-            return JSONResponse({"error": "sign in"}, status_code=401, headers={"Cache-Control": "no-store"})
-        rows = await asyncio.to_thread(store.search_contacts, sess["sub"], request.query_params.get("q", ""))
-        return JSONResponse({"contacts": [{"email": r["email"], "name": r["name"]} for r in rows]},
-                            headers={"Cache-Control": "no-store"})
-
-    def mail_page(sess, _f):
-        def field(key: str, label: str) -> str:
-            return (f"<div class='field'><label for='rcp-{key}'>{label}</label><div class='recip'>"
-                    f"<input id='rcp-{key}' name='{key}' type='text' data-recipients autocomplete='off' "
-                    f"placeholder='Start typing a name or email'><ul class='suggest' role='listbox' hidden></ul></div></div>")
-        body = (head("New message", sub="Recipients are suggested from your contacts as you type.")
-                + "<article class='compose'>" + field("to", "To") + field("cc", "Cc") + field("bcc", "Bcc")
-                + "<label>Subject<input name='subject' type='text'></label>"
-                + "<label>Message<textarea name='body' rows='10'></textarea></label></article>")
-        return page("New message", body, sess["csrf"], admin=sess["admin"], script=RECIPIENTS_JS)
-
-    @app.custom_route("/ui/mail", methods=["GET"], include_in_schema=False)
-    async def mail_get(request):
-        return await guarded(request, mail_page, admin=False)
 
     # ---- projects, members, grants (admin) ---------------------------------
 

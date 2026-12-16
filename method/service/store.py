@@ -11,7 +11,6 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
 SLUG_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{1,62})[a-z0-9]$")
-EMAIL_RE = re.compile(r"^[^@\s,;<>]+@[^@\s,;<>]+\.[^@\s,;<>]+$")
 MAX_PROTOCOL_BYTES = 2_000_000
 LAST_USED_REFRESH_SECONDS = 300
 READ_REFRESH_SECONDS = 300
@@ -711,43 +710,6 @@ class Store:
             ).fetchone() is not None
 
     # ---- vault -------------------------------------------------------------
-
-    # ---- personal contacts (recipient autocomplete; each user sees only their own) ----
-
-    def list_contacts(self, owner: str) -> list[dict]:
-        with self.connect() as conn:
-            return conn.execute("SELECT id, email, name FROM contacts WHERE owner_subject = %s "
-                                "ORDER BY lower(name), lower(email)", (owner,)).fetchall()
-
-    def search_contacts(self, owner: str, text: str, limit: int = 8) -> list[dict]:
-        needle = text.strip().lower()
-        if not needle:
-            return []
-        with self.connect() as conn:
-            return conn.execute("SELECT id, email, name FROM contacts WHERE owner_subject = %s "
-                                "AND (position(%s IN lower(email)) > 0 OR position(%s IN lower(name)) > 0) "
-                                "ORDER BY lower(name), lower(email) LIMIT %s",
-                                (owner, needle, needle, limit)).fetchall()
-
-    def create_contact(self, owner: str, email: str, name: str = "") -> dict:
-        email, name = email.strip(), name.strip()
-        if not EMAIL_RE.match(email):
-            raise ValueError("enter a valid email address")
-        if len(name) > 200:
-            raise ValueError("name is too long")
-        with self.connect() as conn:
-            row = conn.execute("INSERT INTO contacts (owner_subject, email, name) VALUES (%s, %s, %s) "
-                               "ON CONFLICT (owner_subject, lower(email)) DO NOTHING RETURNING id, email, name",
-                               (owner, email, name)).fetchone()
-        if row is None:
-            raise ValueError("that address is already in your contacts")
-        return row
-
-    def delete_contact(self, owner: str, contact_id: int) -> None:
-        with self.connect() as conn:
-            gone = conn.execute("DELETE FROM contacts WHERE id = %s AND owner_subject = %s", (contact_id, owner)).rowcount
-        if not gone:
-            raise ValueError("no such contact")
 
     def list_categories(self) -> list[dict]:
         with self.connect() as conn:
