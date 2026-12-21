@@ -393,6 +393,16 @@ def create_server(store: Store | None = None, token_verifier: TokenVerifier | No
         return store.vault_list(subject, False, project_slug or None)
 
     @app.tool()
+    def vault_send(method: str, url: str, headers: dict[str, str] | None = None, body: str = "",
+                   project_slug: str = "") -> dict:
+        """Send an HTTPS request with your secrets filled in on the server, and return only the response.
+        Write {{NAME}} where a secret belongs (URL, a header or the body). The URL's host must be on each secret's
+        allowlist; private and non-public addresses are refused, redirects are not followed, and secret values are
+        masked in the response. Use this for use-only secrets, which vault_get and run never return."""
+        subject, _, _ = _identity()
+        return store.vault_send(subject, method.upper(), url, headers or {}, body, project_slug or None)
+
+    @app.tool()
     def vault_get(name: str, project_slug: str = "") -> dict:
         """Decrypt one secret you can read; audited. Use the value programmatically (env var or command
         argument) and never print, quote, or log it."""
@@ -496,7 +506,7 @@ def create_server(store: Store | None = None, token_verifier: TokenVerifier | No
             return JSONResponse({"error": "invalid token"}, status_code=401)
 
         def collect() -> dict:
-            names = [s["name"] for s in store.vault_list(token.subject, False, slug) if s["readable"]]
+            names = [s["name"] for s in store.vault_list(token.subject, False, slug) if s["readable"] and not s["use_only"]]
             return {name: store.vault_get(name, token.subject, slug) for name in names}
 
         try:

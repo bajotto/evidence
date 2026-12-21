@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import re
 import secrets
+import urllib.parse
 import uuid
 from pathlib import Path
 
@@ -787,14 +788,16 @@ class Store:
         conn.execute("INSERT INTO users (subject) VALUES (%s) ON CONFLICT (subject) DO NOTHING", (subject,))
 
     def vault_put(self, name: str, category: str, value: str, actor: str, is_admin: bool = False,
-                  project_slug: str | None = None, description: str | None = None) -> dict:
+                  project_slug: str | None = None, description: str | None = None,
+                  use_only: bool | None = None, allowed_hosts: list[str] | None = None) -> dict:
         """Create a secret you own, or rotate one you own (admins may rotate any). Optionally share it into a project."""
-        from method.service import vault_crypto
+        from method.service import vault_broker, vault_crypto
 
         if not value or len(value.encode()) > 65_536:
             raise ValueError("secret value must contain 1-65536 bytes")
         if description is not None and len(description) > 500:
             raise ValueError("description must be at most 500 characters")
+        hosts = vault_broker.normalize_hosts(allowed_hosts) if allowed_hosts is not None else None
         with self.connect() as conn:
             self._ensure_user(conn, actor)
             cat = conn.execute("SELECT id FROM secret_categories WHERE name = %s", (category,)).fetchone()
@@ -815,14 +818,17 @@ class Store:
                     row = conn.execute(
                         "UPDATE vault_secrets SET category_id = %s, nonce = %s, ciphertext = %s, key_version = %s, "
                         "revision = revision + 1, updated_by = %s, updated_at = now(), "
-                        "description = COALESCE(%s, description) WHERE id = %s RETURNING revision",
-                        (cat["id"], nonce, blob, vault_crypto.KEY_VERSION, actor, description, secret_id)).fetchone()
+                        "description = COALESCE(%s, description), use_only = COALESCE(%s, use_only), "
+                        "allowed_hosts = COALESCE(%s, allowed_hosts) WHERE id = %s RETURNING revision",
+                        (cat["id"], nonce, blob, vault_crypto.KEY_VERSION, actor, description, use_only, hosts,
+                         secret_id)).fetchone()
                 else:
                     row = conn.execute(
                         "INSERT INTO vault_secrets (id, project_id, category_id, name, nonce, ciphertext, key_version, "
-                        "updated_by, owner_subject, description) VALUES (%s, NULL, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING revision",
+                        "updated_by, owner_subject, description, use_only, allowed_hosts) "
+                        "VALUES (%s, NULL, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING revision",
                         (secret_id, cat["id"], name, nonce, blob, vault_crypto.KEY_VERSION, actor, actor,
-                         (description or "").strip())).fetchone()
+                         (description or "").strip(), bool(use_only), hosts or [])).fetchone()
             except psycopg.errors.CheckViolation:
                 raise ValueError("secret name must match [A-Za-z_][A-Za-z0-9_]{0,127}") from None
             if project:
@@ -839,14 +845,16 @@ class Store:
             return self._secret_row(conn, name) is not None
 
     def vault_update(self, name: str, actor: str, is_admin: bool = False, category: str | None = None,
-                     description: str | None = None, value: str | None = None) -> dict:
+                     description: str | None = None, value: str | None = None,
+                     use_only: bool | None = None, allowed_hosts: list[str] | None = None) -> dict:
         """Change a secret's details; the value only changes when a new one is given."""
-        from method.service import vault_crypto
+        from method.service import vault_broker, vault_crypto
 
         if description is not None and len(description) > 500:
             raise ValueError("description must be at most 500 characters")
         if value is not None and (not value or len(value.encode()) > 65_536):
             raise ValueError("secret value must contain 1-65536 bytes")
+        hosts = vault_broker.normalize_hosts(allowed_hosts) if allowed_hosts is not None else None
         with self.connect() as conn:
             sec = self._secret_row(conn, name, lock=True)
             if sec is None or (sec["owner_subject"] != actor and not is_admin):
@@ -857,8 +865,10 @@ class Store:
                 if cat is None:
                     raise ValueError("unknown secret category")
                 cat_id = cat["id"]
-            fields, params = ["category_id = %s", "updated_by = %s", "updated_at = now()", "description = %s"], [
-                cat_id, actor, sec["description"] if description is None else description.strip()]
+            fields, params = ["category_id = %s", "updated_by = %s", "updated_at = now()", "description = %s",
+                              "use_only = %s", "allowed_hosts = %s"], [
+                cat_id, actor, sec["description"] if description is None else description.strip(),
+                sec["use_only"] if use_only is None else bool(use_only), sec["allowed_hosts"] if hosts is None else hosts]
             if value is not None:
                 nonce, blob = vault_crypto.encrypt(value, str(sec["id"]))
                 fields += ["nonce = %s", "ciphertext = %s", "key_version = %s", "revision = revision + 1"]
@@ -882,7 +892,8 @@ class Store:
                 project_id = project["id"]
             secrets_ = conn.execute(
                 "SELECT s.id, s.name, s.category_id, c.name AS category, s.owner_subject, u.email AS owner_email, "
-                "s.revision, s.updated_at, s.description FROM vault_secrets s JOIN secret_categories c ON c.id = s.category_id "
+                "s.revision, s.updated_at, s.description, s.use_only, s.allowed_hosts FROM vault_secrets s "
+                "JOIN secret_categories c ON c.id = s.category_id "
                 "LEFT JOIN users u ON u.subject = s.owner_subject ORDER BY s.name").fetchall()
             out = []
             for sec in secrets_:
@@ -900,6 +911,7 @@ class Store:
                             "description": sec["description"],
                             "owner": sec["owner_email"] or sec["owner_subject"], "mine": sec["owner_subject"] == actor,
                             "projects": shared_projects, "users": users, "readable": readable,
+                            "use_only": sec["use_only"], "allowed_hosts": list(sec["allowed_hosts"]),
                             "updated_at": sec["updated_at"].isoformat()})
         return out
 
@@ -920,9 +932,52 @@ class Store:
                 (sec["id"], project_id)).fetchone() is not None)
             if not in_scope or not self._can_read(conn, sec, actor):
                 raise AccessDenied("secret not found or not shared with you")  # same error: no existence oracle
+            if sec["use_only"]:
+                raise AccessDenied("this secret is use-only: its value is never returned; send requests with it through vault_send")
             conn.execute("INSERT INTO audit_events (project_id, actor_subject, event_type, details) "
                          "VALUES (%s, %s, 'vault.read', %s)", (project_id, actor, Jsonb({"name": name})))
             return vault_crypto.decrypt(sec["nonce"], sec["ciphertext"], str(sec["id"]))
+
+    def vault_send(self, actor: str, method: str, url: str, headers: dict[str, str], body: str,
+                   project_slug: str | None = None) -> dict:
+        """Send an HTTPS request with secrets filled in server-side; the caller gets only the response.
+
+        Each {{NAME}} must be a secret the actor can read (and that is in the project, when one is given), and the
+        URL's host must be on that secret's allowlist. Audited as vault.use with names, method and host, never values."""
+        from method.service import vault_broker, vault_crypto
+
+        names = vault_broker.placeholders(url, body, *headers.keys(), *headers.values())
+        if not names:
+            raise ValueError("put {{NAME}} where a secret belongs; vault_send only sends requests that use a secret")
+        if len(names) > vault_broker.MAX_SECRETS_PER_REQUEST:
+            raise ValueError(f"at most {vault_broker.MAX_SECRETS_PER_REQUEST} secrets per request")
+        with self.connect() as conn:
+            project_id = None
+            if project_slug:
+                project = conn.execute("SELECT id FROM projects WHERE slug = %s", (project_slug,)).fetchone()
+                if project is None:
+                    raise AccessDenied("secret not found or not shared with you")
+                project_id = project["id"]
+            values, rows = {}, {}
+            for name in sorted(names):
+                sec = self._secret_row(conn, name)
+                in_scope = sec is not None and (project_id is None or conn.execute(
+                    "SELECT 1 FROM project_secret_scope WHERE secret_id = %s AND project_id = %s",
+                    (sec["id"], project_id)).fetchone() is not None)
+                if not in_scope or not self._can_read(conn, sec, actor):
+                    raise AccessDenied("secret not found or not shared with you")
+                rows[name] = sec
+                values[name] = vault_crypto.decrypt(sec["nonce"], sec["ciphertext"], str(sec["id"]))
+            url_filled = vault_broker.fill(url, values)
+            host = (urllib.parse.urlsplit(url_filled).hostname or "").lower()
+            for name, sec in rows.items():
+                if host not in sec["allowed_hosts"]:
+                    raise AccessDenied(f"secret {name} may not be sent to this host")
+            conn.execute("INSERT INTO audit_events (project_id, actor_subject, event_type, details) "
+                         "VALUES (%s, %s, 'vault.use', %s)",
+                         (project_id, actor, Jsonb({"names": sorted(names), "method": method, "host": host})))
+        return vault_broker.send(method, url_filled, {k: vault_broker.fill(v, values) for k, v in headers.items()},
+                                 vault_broker.fill(body or "", values), values)
 
     def vault_delete(self, name: str, actor: str, is_admin: bool = False) -> dict:
         with self.connect() as conn:

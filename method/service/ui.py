@@ -349,6 +349,17 @@ def register_ui(app, store: Store, public_url: str, google_client_id: str, googl
         text = raw.replace("\r\n", "\n").replace("\r", "\n")
         return text.strip() if "\n" not in text.strip() else text.rstrip("\n") + "\n"
 
+    def use_fields(use_only: bool, hosts: list[str]) -> str:
+        return (f"<div class='grid'><label class='check'><input type='checkbox' name='use_only' value='on'"
+                f"{' checked' if use_only else ''}> Use only</label>"
+                f"<label>Allowed hosts <small>(comma separated; agents may send this secret only to these)</small>"
+                f"<input name='allowed_hosts' value='{e(', '.join(hosts))}' placeholder='api.example.com'></label></div>"
+                "<p class='muted'>Use only means nobody can reveal, copy or load the value: it is never returned to a person or an agent, "
+                "only filled into a request the server sends to an allowed host.</p>")
+
+    def split_hosts(raw: str) -> list[str]:
+        return [h.strip() for h in (raw or "").split(",") if h.strip()]
+
     def share_pickers(projects: list[dict], people: list[dict], picked_projects=(), picked_users=()) -> str:
         proj = "".join(
             f"<label><input type='checkbox' name='project' value='{e(p['slug'])}'{' checked' if p['slug'] in picked_projects else ''}> "
@@ -374,12 +385,14 @@ def register_ui(app, store: Store, public_url: str, google_client_id: str, googl
             manage = (f"<a role='button' class='outline secondary compact' href='/ui/secret?name={e(urllib.parse.quote(it['name']))}'>Manage</a>"
                       if it["mine"] or sess["admin"] else "")
             desc = f"<p class='desc'>{e(it['description'])}</p>" if it["description"] else ""
+            reveal_buttons = "<button data-act='reveal' aria-expanded='false'>Reveal</button><button data-act='copy' class='outline'>Copy</button>"
+            use_badge = "<span class='badge'>use only: agents send it through vault_send, nobody can reveal it</span>"
             search = " ".join([it["name"], it["description"] or "", it["category"], str(it["owner"])]).lower()
             cards += (
                 f"<article class='secret' data-name='{e(it['name'])}' data-cat='{e(it['category'])}' data-search='{e(search)}' data-projects='{e(" ".join(it["projects"]))}'>"
                 f"<header><div class='title'><strong class='sname'>{e(it['name'])}</strong>"
                 f"<span class='badge cat'>{e(it['category'])}</span></div>"
-                f"<div class='actions'><button data-act='reveal' aria-expanded='false'>Reveal</button><button data-act='copy' class='outline'>Copy</button>{manage}</div></header>"
+                f"<div class='actions'>{use_badge if it['use_only'] else reveal_buttons}{manage}</div></header>"
                 f"{desc}"
                 f"<p class='meta'><small class='muted'>{'Owned by you' if it['mine'] else 'From ' + mail(it['owner'])} &middot; "
                 f"Shared with:</small> {shared} <small class='muted'>&middot; updated {e(it['updated_at'][:10])}</small></p>"
@@ -429,6 +442,7 @@ def register_ui(app, store: Store, public_url: str, google_client_id: str, googl
                 f"autocomplete='off' autocapitalize='off' placeholder='Paste the secret. Several lines are fine: SSH keys, certificates, JSON, .env blocks.'></textarea>"
                 f"<small>Line breaks are kept exactly as typed. It is encrypted before it is stored.</small></label>"
                 f"<label class='check'><input type='checkbox' data-mask='secret-value' checked> Hide characters</label>"
+                f"{use_fields(False, [])}"
                 f"{share_pickers(projects, people, picked_projects=(preselect,) if preselect else ())}"
                 f"<div class='form-actions'><button>Create secret</button><a role='button' class='outline secondary' href='/ui/vault'>Cancel</a></div></form>")
             body = (f"<p><a href='/ui/vault'>&larr; Secrets</a></p>"
@@ -445,7 +459,8 @@ def register_ui(app, store: Store, public_url: str, google_client_id: str, googl
         name = f["name"].strip()
         if store.secret_exists(name):
             raise ValueError(f"A secret named {name} already exists. Open it from the list and use Manage to change it.")
-        store.vault_put(name, f["category"], clean_value(f["value"]), sess["sub"], sess["admin"], None, f.get("description", ""))
+        store.vault_put(name, f["category"], clean_value(f["value"]), sess["sub"], sess["admin"], None, f.get("description", ""),
+                        use_only=f.get("use_only") == "on", allowed_hosts=split_hosts(f.get("allowed_hosts", "")))
         projects, users = f.getlist("project"), f.getlist("user")
         if projects or users:
             store.set_secret_shares(name, projects, users, sess["sub"], sess["admin"])
@@ -460,15 +475,22 @@ def register_ui(app, store: Store, public_url: str, google_client_id: str, googl
             shares = store.secret_shares(name, sess["sub"], sess["admin"])
             csrf = sess["csrf"]
             current = next((x for x in store.vault_list(sess["sub"], sess["admin"], include_unreadable=True) if x["name"] == name), None)
+            if current and current["use_only"]:
+                value_field = ("<p class='muted'>Use-only secret: its value cannot be shown. Enter a new value only to replace it.</p>"
+                               "<label>New value <textarea id='new-value' name='value' class='mono masked' rows='6' spellcheck='false' "
+                               "autocomplete='off' autocapitalize='off'></textarea></label>")
+            else:
+                value_field = (f"<label>Value <small>(loaded from the vault; every load is logged)</small>"
+                               f"<textarea id='new-value' name='value' class='mono masked' rows='6' spellcheck='false' autocomplete='off' "
+                               f"autocapitalize='off' data-autoload='{e(name)}'></textarea></label>")
             details = (
                 f"<form method='post' action='/ui/secret/update'><input type='hidden' name='csrf' value='{e(csrf)}'>"
                 f"<input type='hidden' name='name' value='{e(name)}'>"
                 f"<div class='grid'><label>Category<select name='category'>{category_options(shares['category'])}</select></label>"
                 f"<label>Description<input name='description' maxlength='500' value='{e(shares['description'])}'></label></div>"
-                f"<label>Value <small>(loaded from the vault; every load is logged)</small>"
-                f"<textarea id='new-value' name='value' class='mono masked' rows='6' spellcheck='false' autocomplete='off' autocapitalize='off' "
-                f"data-autoload='{e(name)}'></textarea></label>"
-                f"<label class='check'><input type='checkbox' data-mask='new-value' checked> Hide characters</label>"
+                + use_fields(bool(current and current["use_only"]), current["allowed_hosts"] if current else [])
+                + value_field
+                + f"<label class='check'><input type='checkbox' data-mask='new-value' checked> Hide characters</label>"
                 f"<button>Save changes</button></form>")
             sharing = (f"<form method='post' action='/ui/secret/share'><input type='hidden' name='csrf' value='{e(csrf)}'>"
                        f"<input type='hidden' name='name' value='{e(name)}'>"
@@ -495,10 +517,16 @@ def register_ui(app, store: Store, public_url: str, google_client_id: str, googl
     def secret_update(sess, f):
         raw = f.get("value", "")
         value = clean_value(raw) if raw.strip() else None
-        if value is not None and value == store.vault_get(f["name"], sess["sub"]).replace("\r\n", "\n"):
-            value = None  # editor was prefilled and left alone: keep the revision
+        if value is not None:
+            try:
+                unchanged = value == store.vault_get(f["name"], sess["sub"]).replace("\r\n", "\n")
+            except AccessDenied:  # use-only secrets cannot be read back, so any value entered is a replacement
+                unchanged = False
+            if unchanged:
+                value = None  # editor was prefilled and left alone: keep the revision
         store.vault_update(f["name"], sess["sub"], sess["admin"], category=f["category"],
-                           description=f.get("description", ""), value=value)
+                           description=f.get("description", ""), value=value,
+                           use_only=f.get("use_only") == "on", allowed_hosts=split_hosts(f.get("allowed_hosts", "")))
         return back(f"/ui/secret?name={urllib.parse.quote(f['name'])}", "saved")
 
     @app.custom_route("/ui/secret/update", methods=["POST"], include_in_schema=False)
@@ -914,13 +942,18 @@ def register_ui(app, store: Store, public_url: str, google_client_id: str, googl
                           + form_html("/ui/project/member", csrf, {"slug": slug}, "Add member", False, f"<select name='subject'>{users}</select> {roles}")
                           + "</details>")
             via = {(c['category'], c['owner']) for c in store.project_category_shares(slug)}
+            proj_secrets = store.vault_list(sess["sub"], True, slug, include_unreadable=True)
             srows = "".join(
-                f"<tr><td>{e(s['name'])}<br><small class='muted'>{e(s['description'])}</small></td><td><span class='badge cat'>{e(s['category'])}</span></td>"
+                f"<tr data-search='{e((s['name'] + ' ' + (s['description'] or '') + ' ' + s['category'] + ' ' + str(s['owner'])).lower())}' data-category='{e(s['category'])}'>"
+                f"<td>{e(s['name'])}<br><small class='muted'>{e(s['description'])}</small></td><td><span class='badge cat'>{e(s['category'])}</span></td>"
                 f"<td>{mail(s['owner'])}</td><td class='row-actions'>"
                 + ("<span class='badge'>via category</span>" if (s['category'], s['owner']) in via else
                    form_html('/ui/project/vault/unshare', csrf, {'slug': slug, 'name': s['name']}, 'Unshare', confirm='Stop sharing this secret with the project?', cls='outline')) + "</td></tr>"
-                for s in store.vault_list(sess["sub"], True, slug, include_unreadable=True))
-            stable = (f"<table class='striped'><tr><th>Secret</th><th>Category</th><th>Owner</th><th></th></tr>{srows}</table>"
+                for s in proj_secrets)
+            toolbar = (filter_bar("secret", "secrets", len(proj_secrets), "Search by name, description, category or owner",
+                                  pick("category", "All categories", sorted({s["category"] for s in proj_secrets})))
+                       if proj_secrets else "")
+            stable = (toolbar + f"<table class='striped'><tr><th>Secret</th><th>Category</th><th>Owner</th><th></th></tr>{srows}</table>"
                       if srows else "<p class='muted'>Nothing is shared with this project yet, so this project reads no secrets.</p>")
             cshares = store.project_category_shares(slug)
             mine = {c["category"] for c in cshares if c["owner_subject"] == sess["sub"]}
@@ -950,7 +983,7 @@ def register_ui(app, store: Store, public_url: str, google_client_id: str, googl
                       "What the project holds is set in the sections above.</p>" + add_member
                     + f"<table class='striped'><tr><th>Member</th><th>Protocol</th><th>Secrets they can read (by category)</th><th></th></tr>{mrows}</table></article>"
                     + f"<article><header>Activity</header><table class='striped'><tr><th>When</th><th>Event</th><th>Details</th></tr>{audit}</table></article>")
-            return page(slug, body, csrf, admin=True)
+            return page(slug, body, csrf, admin=True, script=FILTER_JS if proj_secrets else "")
         return render
 
     @app.custom_route("/ui/project", methods=["GET"], include_in_schema=False)

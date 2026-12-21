@@ -114,7 +114,7 @@ Before production use, configure and test Google sign-in, Keycloak client regist
   owner (or an admin) rotates, reshares or deletes it. The `evidence:admin` scope can manage but cannot read values
   unless it also qualifies through sharing. Every read is audited. Agents should use
   `EVIDENCE_TOKEN=... python3 evidence_install.py run --target . -- <command>`, which injects the secrets shared with the
-  project as environment variables without printing them. **Back up `VAULT_MASTER_KEY` separately; losing it loses every secret.**
+  project as environment variables without printing them. **Use-only secrets and `vault_send`.** A secret marked **Use only** is never returned to anyone: not by the UI reveal, `vault_get`, or `run`. Agents use it through the `vault_send` MCP tool, which fills `{{NAME}}` placeholders in the URL, headers or body on the server and returns only the response. The URL's host must be on that secret's **Allowed hosts** list (exact names, HTTPS on port 443, no redirects, non-public addresses refused, secret values masked in the response). Every use is audited as `vault.use` with names, method and host, never the value. Use-only secrets are the way to let an AI agent use a password without the person or the agent ever seeing it. **Back up `VAULT_MASTER_KEY` separately; losing it loses every secret.**
 - **Web UI** (`/ui`, enabled when `UI_SESSION_SECRET`, `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` are set).
   Login is Google OpenID Connect (code + PKCE, verified email required). A Google account may enter only if an admin
   created a user with that email, or it is listed in `ADMIN_EMAILS`. Every user gets **Secrets** (what they own or

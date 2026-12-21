@@ -544,6 +544,26 @@ class AdminUiTests(unittest.TestCase):
                 conn.execute("DELETE FROM users WHERE subject = %s", (u["subject"],))
 
 
+    def test_use_only_secret_is_never_revealed_and_project_secrets_have_filters(self):
+        self.post("/ui/projects", {"slug": self.slug, "name": "Use only"})
+        name = f"USE{self.sfx}"
+        self.post("/ui/vault/save", {"name": name, "category": "api-keys", "value": "use-only-secret-xyz",
+                                     "project": self.slug, "use_only": "on", "allowed_hosts": "api.example.com"})
+        vault = self.client.get("/ui/vault").text
+        self.assertIn("use only", vault)
+        self.assertNotIn("use-only-secret-xyz", vault)
+        self.assertEqual(self.client.post("/ui/vault/value", data={"csrf": self.csrf, "name": name}).status_code, 403)
+        edit = self.client.get(f"/ui/secret?name={name}").text
+        self.assertNotIn(f"data-autoload='{name}'", edit)  # the edit form never loads a use-only value
+        self.assertIn("value='api.example.com'", edit)
+        self.assertNotIn("use-only-secret-xyz", edit)
+        proj = self.client.get(f"/ui/project?slug={self.slug}").text
+        self.assertIn("id='q'", proj)
+        self.assertIn("data-f='category'", proj)
+        self.assertIn(f"data-search='{name.lower()} ", proj)
+        self.assertIn("data-category='api-keys'", proj)
+        self.assertNotIn("use-only-secret-xyz", proj)
+
 class GoogleLoginTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
