@@ -166,3 +166,13 @@ CREATE TABLE IF NOT EXISTS protocol_reads (
     read_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     PRIMARY KEY (project_id, subject)
 );
+
+-- Use-only secrets are never returned by vault_get, run injection or the UI reveal. They are used through vault_send.
+ALTER TABLE vault_secrets ADD COLUMN IF NOT EXISTS use_only BOOLEAN NOT NULL DEFAULT false;
+-- Exact hosts a secret may be sent to through vault_send. Empty means the broker will not send it anywhere.
+ALTER TABLE vault_secrets ADD COLUMN IF NOT EXISTS allowed_hosts TEXT[] NOT NULL DEFAULT '{}';
+
+-- Per-person level on a secret: reveal (sees the value), use (vault_send only), none (blocked even if a category grants it).
+ALTER TABLE secret_user_shares ADD COLUMN IF NOT EXISTS level TEXT NOT NULL DEFAULT 'reveal';
+ALTER TABLE secret_user_shares DROP CONSTRAINT IF EXISTS secret_user_shares_level_check;
+ALTER TABLE secret_user_shares ADD CONSTRAINT secret_user_shares_level_check CHECK (level IN ('reveal', 'use', 'none'));

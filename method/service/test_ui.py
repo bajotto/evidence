@@ -478,14 +478,14 @@ class AdminUiTests(unittest.TestCase):
             self.assertEqual(self.client.post("/ui/secret/delete", data={"csrf": "bc", "name": name}).status_code, 403)
 
             self.as_user(self.member_cookie(a["subject"], a["email"], "ac"))
-            self.client.post("/ui/secret/share", data={"csrf": "ac", "name": name, "user": b["subject"]})
+            self.client.post("/ui/secret/levels", data={"csrf": "ac", "name": name, "subject": [b["subject"]], "level": ["reveal"]})
             self.as_user(self.member_cookie(b["subject"], b["email"], "bc"))
             self.assertIn(name, self.client.get("/ui/vault").text)
             self.assertEqual(self.client.post("/ui/vault/value", data={"csrf": "bc", "name": name}).json(), {"value": "cf-token-1"})
             self.assertEqual(self.client.get(f"/ui/secret?name={name}").status_code, 403)  # shared, but only the owner manages
 
             self.as_user(self.member_cookie(a["subject"], a["email"], "ac"))
-            self.client.post("/ui/secret/share", data={"csrf": "ac", "name": name})  # unshare everyone
+            self.client.post("/ui/secret/levels", data={"csrf": "ac", "name": name, "subject": [b["subject"]], "level": ["default"]})
             self.as_user(self.member_cookie(b["subject"], b["email"], "bc"))
             self.assertEqual(self.client.post("/ui/vault/value", data={"csrf": "bc", "name": name}).status_code, 403)
         finally:
@@ -543,6 +543,26 @@ class AdminUiTests(unittest.TestCase):
                 conn.execute("DELETE FROM audit_events WHERE project_id IS NULL AND actor_subject = %s", (u["subject"],))
                 conn.execute("DELETE FROM users WHERE subject = %s", (u["subject"],))
 
+
+    def test_use_only_secret_is_never_revealed_and_project_secrets_have_filters(self):
+        self.post("/ui/projects", {"slug": self.slug, "name": "Use only"})
+        name = f"USE{self.sfx}"
+        self.post("/ui/vault/save", {"name": name, "category": "api-keys", "value": "use-only-secret-xyz",
+                                     "project": self.slug, "use_only": "on", "allowed_hosts": "api.example.com"})
+        vault = self.client.get("/ui/vault").text
+        self.assertIn("use only", vault)
+        self.assertNotIn("use-only-secret-xyz", vault)
+        self.assertEqual(self.client.post("/ui/vault/value", data={"csrf": self.csrf, "name": name}).status_code, 403)
+        edit = self.client.get(f"/ui/secret?name={name}").text
+        self.assertNotIn(f"data-autoload='{name}'", edit)  # the edit form never loads a use-only value
+        self.assertIn("value='api.example.com'", edit)
+        self.assertNotIn("use-only-secret-xyz", edit)
+        proj = self.client.get(f"/ui/project?slug={self.slug}").text
+        self.assertIn("id='q'", proj)
+        self.assertIn("data-f='category'", proj)
+        self.assertIn(f"data-search='{name.lower()} ", proj)
+        self.assertIn("data-category='api-keys'", proj)
+        self.assertNotIn("use-only-secret-xyz", proj)
 
 class GoogleLoginTests(unittest.TestCase):
     @classmethod
