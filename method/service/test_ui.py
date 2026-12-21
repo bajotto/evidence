@@ -478,14 +478,14 @@ class AdminUiTests(unittest.TestCase):
             self.assertEqual(self.client.post("/ui/secret/delete", data={"csrf": "bc", "name": name}).status_code, 403)
 
             self.as_user(self.member_cookie(a["subject"], a["email"], "ac"))
-            self.client.post("/ui/secret/share", data={"csrf": "ac", "name": name, "user": b["subject"]})
+            self.client.post("/ui/secret/levels", data={"csrf": "ac", "name": name, "subject": [b["subject"]], "level": ["reveal"]})
             self.as_user(self.member_cookie(b["subject"], b["email"], "bc"))
             self.assertIn(name, self.client.get("/ui/vault").text)
             self.assertEqual(self.client.post("/ui/vault/value", data={"csrf": "bc", "name": name}).json(), {"value": "cf-token-1"})
             self.assertEqual(self.client.get(f"/ui/secret?name={name}").status_code, 403)  # shared, but only the owner manages
 
             self.as_user(self.member_cookie(a["subject"], a["email"], "ac"))
-            self.client.post("/ui/secret/share", data={"csrf": "ac", "name": name})  # unshare everyone
+            self.client.post("/ui/secret/levels", data={"csrf": "ac", "name": name, "subject": [b["subject"]], "level": ["default"]})
             self.as_user(self.member_cookie(b["subject"], b["email"], "bc"))
             self.assertEqual(self.client.post("/ui/vault/value", data={"csrf": "bc", "name": name}).status_code, 403)
         finally:

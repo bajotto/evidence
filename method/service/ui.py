@@ -360,6 +360,26 @@ def register_ui(app, store: Store, public_url: str, google_client_id: str, googl
     def split_hosts(raw: str) -> list[str]:
         return [h.strip() for h in (raw or "").split(",") if h.strip()]
 
+    LEVEL_OPTIONS = (("default", "Default (project categories)"), ("reveal", "Reveal"), ("use", "Use only (vault_send)"), ("none", "Blocked"))
+
+    def levels_table(people: list[dict], levels: dict) -> str:
+        rows = "".join(
+            f"<tr><td>{mail(u['email'])}<br><small class='muted'>{e(u.get('display_name') or '')}</small></td><td>"
+            f"<input type='hidden' name='subject' value='{e(u['subject'])}'>"
+            f"<select name='level' aria-label='Access for {e(u['email'])}'>"
+            + "".join(f"<option value='{v}'{' selected' if levels.get(u['subject'], 'default') == v else ''}>{e(t)}</option>"
+                      for v, t in LEVEL_OPTIONS)
+            + "</select></td></tr>" for u in people)
+        return (f"<table class='striped'><tr><th>Person</th><th>Access</th></tr>{rows}</table>" if rows
+                else "<p class='muted'>No other users yet.</p>")
+
+    def project_pickers(projects: list[dict], picked_projects=()) -> str:
+        proj = "".join(
+            f"<label><input type='checkbox' name='project' value='{e(p['slug'])}'{' checked' if p['slug'] in picked_projects else ''}> "
+            f"<span>{e(p['name'])} <small class='muted'>{e(p['slug'])}</small></span></label>" for p in projects
+        ) or "<p class='muted'>You do not own or edit a project yet.</p>"
+        return f"<fieldset class='pickers'><legend>Share with projects</legend><div class='checks'>{proj}</div></fieldset>"
+
     def share_pickers(projects: list[dict], people: list[dict], picked_projects=(), picked_users=()) -> str:
         proj = "".join(
             f"<label><input type='checkbox' name='project' value='{e(p['slug'])}'{' checked' if p['slug'] in picked_projects else ''}> "
@@ -435,7 +455,7 @@ def register_ui(app, store: Store, public_url: str, google_client_id: str, googl
                 f"placeholder='CLOUDFLARE_API_TOKEN' autocomplete='off' spellcheck='false'>"
                 f"<small>Letters, digits and underscores. This is also the environment variable name when you use <code>run</code>.</small></label>"
                 f"<label>Category<select name='category'>{category_options()}</select>"
-                f"<small>Project owners always see everything in their project; other members see the categories they were granted.</small></label></div>"
+                f"<small>Each person sees a secret only if it is shared with them, or with their project and their category is granted there.</small></label></div>"
                 f"<label>Description <small>(optional, not secret)</small><input name='description' maxlength='500' "
                 f"placeholder='What it is for and where it is used'></label>"
                 f"<label>Value<textarea id='secret-value' name='value' class='mono masked' rows='10' required spellcheck='false' "
@@ -494,16 +514,21 @@ def register_ui(app, store: Store, public_url: str, google_client_id: str, googl
                 f"<button>Save changes</button></form>")
             sharing = (f"<form method='post' action='/ui/secret/share'><input type='hidden' name='csrf' value='{e(csrf)}'>"
                        f"<input type='hidden' name='name' value='{e(name)}'>"
-                       + share_pickers(shares["manageable_projects"], shares["people"], shares["projects"], shares["users"])
-                       + "<button>Save sharing</button></form>")
+                       + project_pickers(shares["manageable_projects"], shares["projects"])
+                       + "<button>Save project sharing</button></form>"
+                       + "<h4>Access per person</h4><p class='muted'>Reveal shows the value. Use lets their agents send it with <code>vault_send</code> "
+                         "but never shows it. Blocked stops them even when a category grants it. Default follows the project categories.</p>"
+                       + f"<form method='post' action='/ui/secret/levels'><input type='hidden' name='csrf' value='{e(csrf)}'>"
+                       f"<input type='hidden' name='name' value='{e(name)}'>"
+                       + levels_table(shares["people"], shares["levels"]) + "<button>Save access</button></form>")
             delete = (f"<p class='muted'>Deleting removes the secret for everyone it is shared with. This cannot be undone.</p>"
                       + form_html("/ui/secret/delete", csrf, {"name": name}, "Delete this secret",
                                   confirm=f"Delete {name} for everyone? This cannot be undone.", cls="danger"))
             owner = mail(current["owner"]) if current else ""
             body = (f"<p><a href='/ui/vault'>&larr; Secrets</a></p>"
                     + head(name, sub=f"Owned by {owner}. Revision {current['revision'] if current else 1}. "
-                           f"Project owners read it everywhere it is shared; other members need the <strong>{e(shares['category'])}</strong> "
-                           f"category on that project. People you pick below can always read it.")
+                           f"Project members read it only with the <strong>{e(shares['category'])}</strong> category on a project it is shared with. "
+                           f"Set a person's access below to override that.")
                     + f"<article><header>Details</header>{details}</article>"
                     + f"<article><header>Sharing</header>{sharing}</article>"
                     + f"<article class='danger-zone'><header>Delete</header>{delete}</article>")
@@ -534,8 +559,19 @@ def register_ui(app, store: Store, public_url: str, google_client_id: str, googl
         return await guarded(request, secret_update, True, admin=False)
 
     def secret_share(sess, f):
-        store.set_secret_shares(f["name"], f.getlist("project"), f.getlist("user"), sess["sub"], sess["admin"])
+        store.set_secret_shares(f["name"], f.getlist("project"), None, sess["sub"], sess["admin"])  # people keep their levels
         return back(f"/ui/secret?name={urllib.parse.quote(f['name'])}", "shared")
+
+    def secret_levels(sess, f):
+        subjects, levels = f.getlist("subject"), f.getlist("level")
+        if len(subjects) != len(levels):
+            raise ValueError("access list is incomplete")
+        store.set_secret_levels(f["name"], dict(zip(subjects, levels)), sess["sub"], sess["admin"])
+        return back(f"/ui/secret?name={urllib.parse.quote(f['name'])}", "saved")
+
+    @app.custom_route("/ui/secret/levels", methods=["POST"], include_in_schema=False)
+    async def secret_levels_route(request):
+        return await guarded(request, secret_levels, True, admin=False)
 
     @app.custom_route("/ui/secret/share", methods=["POST"], include_in_schema=False)
     async def secret_share_route(request):
@@ -931,8 +967,7 @@ def register_ui(app, store: Store, public_url: str, google_client_id: str, googl
                     f"<label><input type='checkbox' name='cat' value='{e(c['name'])}'"
                     f"{' checked' if c['name'] in granted.get(m['subject'], set()) else ''}> {e(c['name'])}</label>" for c in cats)
                 access = ("<small class='mlabel muted'>Secrets they can read</small>"
-                          + ("<span class='badge ok'>reads everything shared with the project</span>" if m["role"] == "owner" else
-                          form_html('/ui/project/grants', csrf, {'slug': slug, 'subject': m['subject']}, 'Save', extra=boxes)))
+                          + form_html('/ui/project/grants', csrf, {'slug': slug, 'subject': m['subject']}, 'Save', extra=boxes))
                 mrows += (f"<tr><td>{mail(m['email'] or m['subject'])}<br><small class='muted'>{e(m['role'])}</small></td>"
                           f"<td>{sync_badge(sync[m['subject']])}</td><td>{access}</td><td>"
                           f"{form_html('/ui/project/member/remove', csrf, {'slug': slug, 'subject': m['subject']}, 'Remove', confirm='Remove this member?', cls='danger')}</td></tr>")
@@ -979,7 +1014,7 @@ def register_ui(app, store: Store, public_url: str, google_client_id: str, googl
                     + f"<article><header>Secrets this project reads "
                       f"<a role='button' class='compact' href='/ui/secret/new?project={e(urllib.parse.quote(slug))}'>+ New secret</a></header>{stable}</article>"
                     + f"<article><header>Members and secret access</header>"
-                      "<p class='muted'>Owners read everything shared with the project. Editors and readers read only the categories ticked below. "
+                      "<p class='muted'>Every member, owners included, reads only the categories ticked below, unless a secret sets their access to Reveal or Blocked. "
                       "What the project holds is set in the sections above.</p>" + add_member
                     + f"<table class='striped'><tr><th>Member</th><th>Protocol</th><th>Secrets they can read (by category)</th><th></th></tr>{mrows}</table></article>"
                     + f"<article><header>Activity</header><table class='striped'><tr><th>When</th><th>Event</th><th>Details</th></tr>{audit}</table></article>")

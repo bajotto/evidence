@@ -109,8 +109,11 @@ Before production use, configure and test Google sign-in, Keycloak client regist
   The generated MCP config references `${EVIDENCE_TOKEN}` by name; the token is never written to disk.
 - **Vault: secrets that are shared across projects and people.** A secret is an independent item (AES-256-GCM, key
   `VAULT_MASTER_KEY`, bound to the secret's id), owned by whoever created it. The owner shares it with any number of
-  projects and/or named users. A person can read it if they own it, if it was shared with them directly, or if they are
-  in a project it is shared with and either own that project or were granted the secret's category there. Only the
+  projects and/or named users. Each person has a level on each secret: **reveal** (sees the value), **use** (only `vault_send`), **blocked** (no
+  access, even when a category grants it), or **default**. The owner always reveals. With no explicit level, a person
+  reveals the secret only if it is shared with a project they are in and their category was granted there. A project
+  role (owner, editor, reader) grants nothing by itself, and owners need the category like everyone else. The owner or
+  an admin sets levels in the secret's **Access per person** table. Only the
   owner (or an admin) rotates, reshares or deletes it. The `evidence:admin` scope can manage but cannot read values
   unless it also qualifies through sharing. Every read is audited. Agents should use
   `EVIDENCE_TOKEN=... python3 evidence_install.py run --target . -- <command>`, which injects the secrets shared with the

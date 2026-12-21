@@ -135,7 +135,10 @@ class VaultStoreTests(unittest.TestCase):
 
         self.assertEqual(self.store.vault_get(db, self.owner), "pw-123")  # owner always
         self.assertEqual(self.store.vault_get(db, self.m1), "pw-123")  # member with the category
-        self.assertEqual(self.store.vault_get(db, self.powner), "pw-123")  # project owner reads everything shared in
+        with self.assertRaises(AccessDenied):
+            self.store.vault_get(db, self.powner)  # a project owner needs the category like anyone else
+        self.store.set_member_categories(self.slug_a, self.powner, ["credentials"], self.powner)
+        self.assertEqual(self.store.vault_get(db, self.powner), "pw-123")  # ...and reads it once granted
         for who in (self.m2, self.stranger):  # no category grant / not in the project
             with self.assertRaises(AccessDenied):
                 self.store.vault_get(db, who)
@@ -196,7 +199,8 @@ class VaultStoreTests(unittest.TestCase):
         self.store.set_project_categories(self.slug_a, ["env"], self.owner)
         self.store.vault_put(later, "env", "v2", self.owner)  # added after the category was shared
         self.assertEqual(sorted(x["name"] for x in self.store.vault_list(self.owner, False, self.slug_a)), sorted([old, later]))
-        self.assertEqual(self.store.vault_get(later, self.powner, self.slug_a), "v2")  # project owner reads via the project
+        self.store.set_member_categories(self.slug_a, self.powner, ["env"], self.powner)
+        self.assertEqual(self.store.vault_get(later, self.powner, self.slug_a), "v2")  # project owner reads via the granted category
         with self.assertRaises(AccessDenied):
             self.store.vault_get(other, self.powner, self.slug_a)  # not the sharer's secret
         self.store.set_project_categories(self.slug_a, [], self.owner)
@@ -492,3 +496,67 @@ class UseOnlyAndBrokerStoreTests(unittest.TestCase):
         self.assertEqual(listed["allowed_hosts"], ["api.example.com"])
         with self.assertRaises(ValueError):
             self.store.vault_update(self.name, self.owner, category="api-keys", allowed_hosts=["*.example.com"])
+
+
+@unittest.skipUnless(CONNINFO, "set EVIDENCE_TEST_CONNINFO to an isolated PostgreSQL test database")
+class PerPersonLevelTests(unittest.TestCase):
+    def setUp(self):
+        os.environ["VAULT_MASTER_KEY"] = KEY
+        self.store = Store(CONNINFO)
+        self.store.initialize()
+        self.sfx = uuid.uuid4().hex[:10]
+        self.owner, self.member, self.other = (
+            self.store.create_user(f"{n}-{self.sfx}@lv.test", n, True)["subject"] for n in ("lvowner", "lvmember", "lvother"))
+        self.slug = f"lv-{self.sfx}"
+        self.store.create_project(self.slug, "Levels", "# l\n", self.owner)
+        self.store.add_member(self.slug, self.member, "reader", self.owner)
+        self.store.add_member(self.slug, self.other, "reader", self.owner)
+        self.name = f"TL{self.sfx}_KEY"
+        self.store.vault_put(self.name, "api-keys", "lv-secret-7", self.owner, project_slug=self.slug)
+        self.store.set_member_categories(self.slug, self.member, ["api-keys"], self.owner)
+        self.store.set_member_categories(self.slug, self.other, ["api-keys"], self.owner)
+
+    def tearDown(self):
+        with self.store.connect() as conn:
+            conn.execute("DELETE FROM vault_secrets WHERE name LIKE %s", (f"TL{self.sfx}%",))
+            conn.execute("DELETE FROM projects WHERE slug = %s", (self.slug,))
+            conn.execute("DELETE FROM audit_events WHERE actor_subject IN (SELECT subject FROM users WHERE email LIKE %s)",
+                         (f"%-{self.sfx}@lv.test",))
+            conn.execute("DELETE FROM users WHERE email LIKE %s", (f"%-{self.sfx}@lv.test",))
+
+    def test_blocked_person_loses_access_a_category_grants_to_others(self):
+        self.assertEqual(self.store.vault_get(self.name, self.member, self.slug), "lv-secret-7")
+        self.store.set_secret_levels(self.name, {self.member: "none"}, self.owner)
+        with self.assertRaises(AccessDenied):
+            self.store.vault_get(self.name, self.member, self.slug)
+        self.assertEqual(self.store.vault_get(self.name, self.other, self.slug), "lv-secret-7")  # visible to the other
+        self.assertEqual([x["name"] for x in self.store.vault_list(self.member, False, self.slug)], [])
+
+    def test_use_level_sends_but_never_reveals_and_default_restores_the_category_rule(self):
+        self.store.set_secret_levels(self.name, {self.other: "use"}, self.owner)
+        with self.assertRaises(AccessDenied):
+            self.store.vault_get(self.name, self.other, self.slug)
+        listed = {x["name"]: x for x in self.store.vault_list(self.other, False, self.slug)}
+        self.assertEqual(listed[self.name]["access"], "use")
+        self.store.set_secret_levels(self.name, {self.other: "default"}, self.owner)
+        self.assertEqual(self.store.vault_get(self.name, self.other, self.slug), "lv-secret-7")
+
+    def test_reveal_level_grants_without_a_category_and_project_membership_alone_does_not(self):
+        outsider = self.store.create_user(f"lvout-{self.sfx}@lv.test", "out", True)["subject"]
+        with self.assertRaises(AccessDenied):
+            self.store.vault_get(self.name, outsider, self.slug)
+        self.store.set_secret_levels(self.name, {outsider: "reveal"}, self.owner)
+        self.assertEqual(self.store.vault_get(self.name, outsider), "lv-secret-7")
+
+    def test_only_the_owner_sets_levels_and_unknown_people_are_refused(self):
+        with self.assertRaises(AccessDenied):
+            self.store.set_secret_levels(self.name, {self.other: "none"}, self.member)
+        with self.assertRaises(ValueError):
+            self.store.set_secret_levels(self.name, {self.other: "admin"}, self.owner)
+        with self.assertRaises(ValueError):
+            self.store.set_secret_levels(self.name, {"no-such-subject": "reveal"}, self.owner)
+
+    def test_project_only_share_keeps_each_persons_level(self):
+        self.store.set_secret_levels(self.name, {self.member: "none"}, self.owner)
+        self.store.set_secret_shares(self.name, [self.slug], None, self.owner)  # project-only change
+        self.assertEqual(self.store.secret_shares(self.name, self.owner)["levels"], {self.member: "none"})

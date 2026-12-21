@@ -757,20 +757,36 @@ class Store:
     # Secrets are independent vault items. Readable by: their owner, users they are shared with directly,
     # and members of projects they are shared with (project owners read all; other members need the category).
 
-    def _can_read(self, conn, secret: dict, actor: str) -> bool:
+    def _access(self, conn, secret: dict, actor: str) -> str:
+        """The actor's level on a secret: 'reveal', 'use' or 'none'.
+
+        Order: the owner reveals; an explicit per-person level (secret_user_shares) wins over everything else;
+        otherwise a project member reveals when the secret is in one of their projects and their category was granted
+        there. Project role no longer grants access by itself. A use-only secret never gives 'reveal'."""
         if secret["owner_subject"] == actor:
-            return True
-        if conn.execute("SELECT 1 FROM secret_user_shares WHERE secret_id = %s AND subject = %s",
-                        (secret["id"], actor)).fetchone():
-            return True
-        return conn.execute(
-            "SELECT 1 FROM project_secret_scope sp JOIN project_memberships m "
-            "ON m.project_id = sp.project_id AND m.subject = %s "
-            "WHERE sp.secret_id = %s AND (m.role = 'owner' OR EXISTS ("
-            "SELECT 1 FROM member_categories mc WHERE mc.project_id = sp.project_id AND mc.subject = m.subject "
-            "AND mc.category_id = %s))",
-            (actor, secret["id"], secret["category_id"]),
-        ).fetchone() is not None
+            level = "reveal"
+        else:
+            row = conn.execute("SELECT level FROM secret_user_shares WHERE secret_id = %s AND subject = %s",
+                               (secret["id"], actor)).fetchone()
+            if row is not None:
+                level = row["level"]
+            elif conn.execute(
+                "SELECT 1 FROM project_secret_scope sp JOIN project_memberships m "
+                "ON m.project_id = sp.project_id AND m.subject = %s "
+                "WHERE sp.secret_id = %s AND EXISTS ("
+                "SELECT 1 FROM member_categories mc WHERE mc.project_id = sp.project_id AND mc.subject = m.subject "
+                "AND mc.category_id = %s)",
+                (actor, secret["id"], secret["category_id"]),
+            ).fetchone() is not None:
+                level = "reveal"
+            else:
+                level = "none"
+        if secret["use_only"] and level == "reveal":
+            level = "use"
+        return level
+
+    def _can_read(self, conn, secret: dict, actor: str) -> bool:
+        return self._access(conn, secret, actor) == "reveal"
 
     def _manageable_projects(self, conn, actor: str, is_admin: bool) -> dict:
         """slug -> {id, slug, name} for projects the actor may share secrets into."""
@@ -897,20 +913,21 @@ class Store:
                 "LEFT JOIN users u ON u.subject = s.owner_subject ORDER BY s.name").fetchall()
             out = []
             for sec in secrets_:
-                readable = self._can_read(conn, sec, actor)
+                level = self._access(conn, sec, actor)
+                readable = level == "reveal"
                 shared_projects = [r["slug"] for r in conn.execute(
                     "SELECT p.slug FROM project_secret_scope sp JOIN projects p ON p.id = sp.project_id "
                     "WHERE sp.secret_id = %s ORDER BY p.slug", (sec["id"],)).fetchall()]
                 if project_slug and project_slug not in shared_projects:
                     continue
-                if not (readable or (include_unreadable and is_admin)):
+                if level == "none" and not (include_unreadable and is_admin):
                     continue
-                users = conn.execute("SELECT count(*) AS n FROM secret_user_shares WHERE secret_id = %s",
+                users = conn.execute("SELECT count(*) AS n FROM secret_user_shares WHERE secret_id = %s AND level <> 'none'",
                                      (sec["id"],)).fetchone()["n"]
                 out.append({"name": sec["name"], "category": sec["category"], "revision": sec["revision"],
                             "description": sec["description"],
                             "owner": sec["owner_email"] or sec["owner_subject"], "mine": sec["owner_subject"] == actor,
-                            "projects": shared_projects, "users": users, "readable": readable,
+                            "projects": shared_projects, "users": users, "readable": readable, "access": level,
                             "use_only": sec["use_only"], "allowed_hosts": list(sec["allowed_hosts"]),
                             "updated_at": sec["updated_at"].isoformat()})
         return out
@@ -930,9 +947,9 @@ class Store:
             in_scope = sec is not None and (project_id is None or conn.execute(
                 "SELECT 1 FROM project_secret_scope WHERE secret_id = %s AND project_id = %s",
                 (sec["id"], project_id)).fetchone() is not None)
-            if not in_scope or not self._can_read(conn, sec, actor):
+            if not in_scope or self._access(conn, sec, actor) == "none":
                 raise AccessDenied("secret not found or not shared with you")  # same error: no existence oracle
-            if sec["use_only"]:
+            if self._access(conn, sec, actor) == "use":
                 raise AccessDenied("this secret is use-only: its value is never returned; send requests with it through vault_send")
             conn.execute("INSERT INTO audit_events (project_id, actor_subject, event_type, details) "
                          "VALUES (%s, %s, 'vault.read', %s)", (project_id, actor, Jsonb({"name": name})))
@@ -964,7 +981,7 @@ class Store:
                 in_scope = sec is not None and (project_id is None or conn.execute(
                     "SELECT 1 FROM project_secret_scope WHERE secret_id = %s AND project_id = %s",
                     (sec["id"], project_id)).fetchone() is not None)
-                if not in_scope or not self._can_read(conn, sec, actor):
+                if not in_scope or self._access(conn, sec, actor) == "none":
                     raise AccessDenied("secret not found or not shared with you")
                 rows[name] = sec
                 values[name] = vault_crypto.decrypt(sec["nonce"], sec["ciphertext"], str(sec["id"]))
@@ -1022,15 +1039,17 @@ class Store:
             projects = [r["slug"] for r in conn.execute(
                 "SELECT p.slug FROM secret_project_shares sp JOIN projects p ON p.id = sp.project_id "
                 "WHERE sp.secret_id = %s", (sec["id"],)).fetchall()]
-            users = [r["subject"] for r in conn.execute(
-                "SELECT subject FROM secret_user_shares WHERE secret_id = %s", (sec["id"],)).fetchall()]
+            levels = {r["subject"]: r["level"] for r in conn.execute(
+                "SELECT subject, level FROM secret_user_shares WHERE secret_id = %s", (sec["id"],)).fetchall()}
+            users = sorted(levels)
             manageable = [{"slug": p["slug"], "name": p["name"]} for p in self._manageable_projects(conn, actor, is_admin).values()]
             people = conn.execute("SELECT subject, email, display_name FROM users WHERE NOT disabled AND email IS NOT NULL "
                                   "AND subject <> %s ORDER BY lower(email)", (sec["owner_subject"],)).fetchall()
-        return {"name": name, "category": category, "description": sec["description"], "projects": projects, "users": users, "manageable_projects": manageable,
+        return {"name": name, "category": category, "description": sec["description"], "projects": projects, "users": users,
+                "levels": levels, "manageable_projects": manageable,
                 "people": people, "owner": sec["owner_subject"]}
 
-    def set_secret_shares(self, name: str, project_slugs: list[str], user_subjects: list[str], actor: str,
+    def set_secret_shares(self, name: str, project_slugs: list[str], user_subjects: list[str] | None, actor: str,
                           is_admin: bool = False) -> dict:
         """Replace who a secret is shared with. Projects outside the actor's reach are left untouched."""
         with self.connect() as conn:
@@ -1048,18 +1067,49 @@ class Store:
             for slug in wanted:
                 conn.execute("INSERT INTO secret_project_shares (secret_id, project_id) VALUES (%s, %s)",
                              (sec["id"], manageable[slug]["id"]))
-            valid = {r["subject"] for r in conn.execute(
-                "SELECT subject FROM users WHERE subject = ANY(%s) AND NOT disabled AND subject <> %s",
-                (list(user_subjects), sec["owner_subject"])).fetchall()}
-            if valid != set(user_subjects) - {sec["owner_subject"]}:
-                raise ValueError("unknown or disabled user in share list")
-            conn.execute("DELETE FROM secret_user_shares WHERE secret_id = %s", (sec["id"],))
-            for subject in valid:
-                conn.execute("INSERT INTO secret_user_shares (secret_id, subject) VALUES (%s, %s)", (sec["id"], subject))
+            valid = set()
+            if user_subjects is not None:  # None: leave people and their levels alone (project-only change)
+                valid = {r["subject"] for r in conn.execute(
+                    "SELECT subject FROM users WHERE subject = ANY(%s) AND NOT disabled AND subject <> %s",
+                    (list(user_subjects), sec["owner_subject"])).fetchall()}
+                if valid != set(user_subjects) - {sec["owner_subject"]}:
+                    raise ValueError("unknown or disabled user in share list")
+                conn.execute("DELETE FROM secret_user_shares WHERE secret_id = %s AND subject <> ALL(%s)",
+                             (sec["id"], list(valid) or [""]))
+                for subject in valid:  # new people start at 'reveal'; people already listed keep their level
+                    conn.execute("INSERT INTO secret_user_shares (secret_id, subject) VALUES (%s, %s) "
+                                 "ON CONFLICT DO NOTHING", (sec["id"], subject))
             conn.execute("INSERT INTO audit_events (project_id, actor_subject, event_type, details) "
                          "VALUES (NULL, %s, 'vault.shared', %s)",
                          (actor, Jsonb({"name": name, "projects": sorted(wanted), "users": len(valid)})))
         return {"name": name, "projects": sorted(wanted), "users": len(valid)}
+
+    def set_secret_levels(self, name: str, levels: dict[str, str], actor: str, is_admin: bool = False) -> dict:
+        """Set each person's level on a secret: reveal, use, none, or default (no row: category rules apply)."""
+        allowed = {"reveal", "use", "none", "default"}
+        bad = {v for v in levels.values() if v not in allowed}
+        if bad:
+            raise ValueError("level must be reveal, use, none or default")
+        with self.connect() as conn:
+            sec = self._secret_row(conn, name, lock=True)
+            if sec is None or (sec["owner_subject"] != actor and not is_admin):
+                raise AccessDenied("secret not found or you are not its owner")
+            subjects = [k for k in levels if k != sec["owner_subject"]]
+            if subjects:
+                known = {r["subject"] for r in conn.execute("SELECT subject FROM users WHERE subject = ANY(%s)",
+                                                            (subjects,)).fetchall()}
+                if known != set(subjects):
+                    raise ValueError("unknown user in level list")
+            for subject in subjects:
+                if levels[subject] == "default":
+                    conn.execute("DELETE FROM secret_user_shares WHERE secret_id = %s AND subject = %s", (sec["id"], subject))
+                else:
+                    conn.execute("INSERT INTO secret_user_shares (secret_id, subject, level) VALUES (%s, %s, %s) "
+                                 "ON CONFLICT (secret_id, subject) DO UPDATE SET level = EXCLUDED.level",
+                                 (sec["id"], subject, levels[subject]))
+            conn.execute("INSERT INTO audit_events (project_id, actor_subject, event_type, details) "
+                         "VALUES (NULL, %s, 'vault.levels', %s)", (actor, Jsonb({"name": name, "changed": len(subjects)})))
+        return {"name": name, "changed": len(subjects)}
 
     def set_project_categories(self, project_slug: str, categories: list[str], actor: str, is_admin: bool = False) -> dict:
         """Make the project take all of the actor's secrets in these categories (present and future). Replaces the actor's choice."""
