@@ -378,3 +378,11 @@ header.app .links a { padding: .4rem 1rem; }
 header.app nav.container { padding-left: 1.5rem; padding-right: 1.5rem; }
 header.app nav ul:first-of-type, header.app nav ul:last-of-type { margin-left: 0; margin-right: 0; }
 .checks label[hidden] { display: none; }
+
+/* team log */
+.team-now { max-height: 22rem; overflow: auto; }
+article.entry > header { display: block; text-transform: none; letter-spacing: 0; overflow-wrap: anywhere; }
+.entry-body { white-space: pre-wrap; overflow-wrap: anywhere; }
+.entry-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin: 0 1.25rem 1rem; }
+.entry-actions a[role="button"], .entry-actions button { margin: 0; width: auto; padding: .3rem .8rem; font-size: .85rem; }
+.entry-actions form { margin: 0; }

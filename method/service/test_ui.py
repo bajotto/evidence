@@ -61,6 +61,24 @@ class AdminUiTests(unittest.TestCase):
         self.client.cookies.set("evui", cookie or self.admin_cookie, path="/ui")
         return self.client.post(path, data={**data, **({"csrf": self.csrf} if csrf else {})})
 
+    def test_team_log_pages_create_read_update_delete(self):
+        self.store.upsert_user(self.admin, f"boss-{self.sfx}@ui.test")
+        self.store.create_project(self.slug, "Team", "# Team\n", self.admin)
+        base = {"slug": self.slug}
+        self.assertEqual(self.post("/ui/team/now", {**base, "text": "shipping <b>"}).status_code, 303)
+        self.assertEqual(self.post("/ui/team/add", {**base, "kind": "incident", "title": "boom", "body": "why"}).status_code, 303)
+        page = self.client.get(f"/ui/team?slug={self.slug}").text
+        self.assertIn("boom", page)
+        self.assertIn("shipping &lt;b&gt;", page)
+        entry = self.store.list_entries(self.slug, self.admin)[0]["id"]
+        self.assertIn("value='boom'", self.client.get(f"/ui/team/edit?slug={self.slug}&id={entry}").text)
+        self.post("/ui/team/update", {**base, "id": entry, "kind": "note", "title": "calm", "body": ""})
+        self.assertIn("calm", self.client.get(f"/ui/team?slug={self.slug}&q=calm").text)
+        self.assertIn("No entries found", self.client.get(f"/ui/team?slug={self.slug}&q=zzz").text)
+        self.assertEqual(self.post("/ui/team/delete", {**base, "id": entry}, csrf=False).status_code, 403)
+        self.post("/ui/team/delete", {**base, "id": entry})
+        self.assertEqual(self.store.list_entries(self.slug, self.admin), [])
+
     def test_root_sends_visitors_to_the_secrets_page(self):
         self.client.cookies.clear()
         for path in ("/", "/ui"):

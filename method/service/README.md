@@ -131,3 +131,11 @@ Before production use, configure and test Google sign-in, Keycloak client regist
   the matched text. After cloning, run `git config core.hooksPath .githooks`. Put your own domain and host names,
   one per line, in the gitignored `.public-safe-deny` and the hooks refuse those too. `test_public_safe.py` checks the
   tree and proves the hooks block bad commits and pushes.
+
+## Team use: log entries and "Now" lines
+
+For several people on one project, do not log events in the protocol body. Use `entry_add`
+(incident, decision or note) and `now_set` (one line per person), or the project's **Team log** page.
+Entries never conflict and do not grow the body; the header shows every Now line and the latest entries.
+`entry_list` and `protocol_search` (modes `grep`, `incidents`) search them. Editing or deleting an entry
+keeps the previous text in the audit history. The Markdown download contains the body only, not the entries.

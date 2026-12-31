@@ -21,22 +21,22 @@ This is the authoritative current-state summary. The full protocol body is the s
 5. Read the full body before acting; this header intentionally does not replace history.
 
 ## Phase index (details are in the full body)
-- Phase 1 — Discovery (line 204)
-- Phase 2 — Pilot (line 215)
-- Phase 3 — Scale (line 228)
-- Phase 4 — Monitor (line 246)
+- Phase 1 — Discovery (line 217)
+- Phase 2 — Pilot (line 228)
+- Phase 3 — Scale (line 241)
+- Phase 4 — Monitor (line 259)
 - Current phase details: search the file for `Phase 4`.
 
 ## Now (maintained each session — trust this over the status line above)
 No PROTOCOL-NOW block in the body — add one right after the header (START/END comment markers named PROTOCOL-NOW).
 
 ## Recent log (newest last, line numbers are real file lines)
-- 2026-09-27 — psycopg3 rejected the container's conninfo (line 473)
-- 2026-09-27 — HTTPS-only issuer check broke loopback staging (line 489)
-- 2026-09-27 — LAN/HTTP URLs rejected outside loopback (line 504)
-- 2026-09-27 — Keycloak tokens arrived without `sub` (line 521)
-- 2026-09-27 — protocol body silently discarded on write (line 534)
-- 2026-12-08 — committed test always failed, unnoticed (line 549)
+- 2026-09-27 — psycopg3 rejected the container's conninfo (line 486)
+- 2026-09-27 — HTTPS-only issuer check broke loopback staging (line 502)
+- 2026-09-27 — LAN/HTTP URLs rejected outside loopback (line 517)
+- 2026-09-27 — Keycloak tokens arrived without `sub` (line 534)
+- 2026-09-27 — protocol body silently discarded on write (line 547)
+- 2026-12-08 — committed test always failed, unnoticed (line 562)
 
 ## Non-negotiable gates
 - Phase 1 is read-only discovery; Phase 2 must test 3–5 real cases.
@@ -46,9 +46,9 @@ No PROTOCOL-NOW block in the body — add one right after the header (START/END 
 
 ## Body index
 - 1. Testable hypotheses (line 67)
-- 2. Phases (line 202)
-- 3. Incident log (line 339)
-- 4. Checklist for the next session (line 564)
+- 2. Phases (line 215)
+- 3. Incident log (line 352)
+- 4. Checklist for the next session (line 577)
 
 ## Full-text search (do not read the whole body just to find one thing)
 Search tool installed with this hook: `/home/main/.claude/hooks/protocol-search.sh`.
@@ -198,6 +198,19 @@ Search tool installed with this hook: `/home/main/.claude/hooks/protocol-search.
   backup restore, or public deployment. This is not approval to scale.
 
 ---
+
+### H8: a 30-person team can write to one central project without growth or conflicts
+- **H0 (null):** one Markdown body with one revision number grows past the
+  2 MB limit within months and concurrent writers reject each other.
+- **H1 (alternative):** incidents, decisions and per-person "Now" lines are
+  database rows outside the body, merged into the central header.
+- **Acceptance criterion:** (a) 30 simultaneous writers: 30/30 entries stored,
+  0 conflicts; (b) a year of entries (7,560) leaves the body and its revision
+  unchanged; (c) the header shows all 30 Now lines with owners, newest entries
+  first, within the hook's limit; (d) pilot with 3-5 real people, 100% pass.
+- **Status:** ⏳ (a)-(c) pass locally (`method/service/test_team.py`,
+  throwaway PostgreSQL 17, 82/82 service tests; header 7,369 characters with
+  30 Now lines). Rehearsal on a local server with 5 scripted users (real MCP client over HTTP and the real session hook): 14/14 checks, starting from the previously committed schema; Team log page checked in a browser (desktop and phone width). A teammate's new entry reaches an agent at its next prompt, not mid-task. (d) with real people not run; not deployed.
 
 ## 2. Phases
 

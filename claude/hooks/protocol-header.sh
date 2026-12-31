@@ -125,6 +125,8 @@ MAX_NOW = 1800
 
 def now_block(text, log):
     m = NOW_RE.search(text)
+    if not m and os.environ.get("EVIDENCE_CENTRAL"):
+        return ["Per-person status is under `Team now` above."]
     if not m:
         return ["No PROTOCOL-NOW block in the body — add one right after the header (START/END comment markers named PROTOCOL-NOW)."]
     block = m.group(1)
@@ -194,7 +196,8 @@ def build_header(path, text, off=0):
             "2. Require a measurable acceptance criterion and record each case pass/fail.",
             "3. Work in order: Discovery → Pilot (3–5 real cases) → approval → Scale → Monitor.",
             "4. Never scale on a partial pilot; document failures and the evidence that resolved them.",
-            "5. Read the full body before acting; this header intentionally does not replace history.",
+            ("5. Search before acting (`protocol_search`, `entry_list`); read the full body only when changing the plan or gates."
+             if os.environ.get("EVIDENCE_CENTRAL") else "5. Read the full body before acting; this header intentionally does not replace history."),
             "",
             "## Phase index (details are in the full body)",
         ]
@@ -222,7 +225,8 @@ def build_header(path, text, off=0):
             "## Full-text search (do not read the whole body just to find one thing)",
             *search_section(search_script),
             "",
-            "**Next action:** read the body, verify the current phase/status, then state the session start before acting.",
+            ("**Next action:** check the team state above, search for your topic, then set your Now line." if os.environ.get("EVIDENCE_CENTRAL")
+             else "**Next action:** read the body, verify the current phase/status, then state the session start before acting."),
             END,
         ]
         header = "\n".join(lines) + "\n"
@@ -311,7 +315,7 @@ def find_central_manifest(start):
 
 CACHE_TTL = float(os.environ.get("EVIDENCE_HOOK_CACHE_TTL", "60"))
 FETCH_TIMEOUT = float(os.environ.get("EVIDENCE_HOOK_TIMEOUT", "3"))
-MAX_LIVE_HEADER = 7000
+MAX_LIVE_HEADER = 16000
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):

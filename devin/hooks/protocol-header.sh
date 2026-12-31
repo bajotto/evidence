@@ -311,7 +311,7 @@ def find_central_manifest(start):
 
 CACHE_TTL = float(os.environ.get("EVIDENCE_HOOK_CACHE_TTL", "60"))
 FETCH_TIMEOUT = float(os.environ.get("EVIDENCE_HOOK_TIMEOUT", "3"))
-MAX_LIVE_HEADER = 7000
+MAX_LIVE_HEADER = 16000
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):

@@ -12,6 +12,9 @@ from psycopg.types.json import Jsonb
 
 SLUG_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{1,62})[a-z0-9]$")
 MAX_PROTOCOL_BYTES = 2_000_000
+MAX_NOW_CHARS = 160
+MAX_ENTRY_BODY = 16_000
+ENTRY_KINDS = ("incident", "decision", "note")
 LAST_USED_REFRESH_SECONDS = 300
 READ_REFRESH_SECONDS = 300
 
@@ -492,6 +495,121 @@ class Store:
                 (uuid.UUID(project["id"]), min(max(limit, 1), 100)),
             ).fetchall()
         return [{**row, "created_at": row["created_at"].isoformat()} for row in rows]
+
+    # ---- team log: entries and per-person "Now" lines ----------------------
+
+    def _writer(self, slug: str, actor: str) -> dict:
+        project = self.get_protocol(slug, actor)
+        if project["role"] not in {"owner", "editor"}:
+            raise AccessDenied("project edit access denied")
+        return project
+
+    def add_entry(self, slug: str, actor: str, kind: str, title: str, body: str = "") -> dict:
+        """Append-only insert: no revision, so concurrent writers never conflict."""
+        project = self._writer(slug, actor)
+        kind, title, body = _clean_entry(kind, title, body)
+        pid = uuid.UUID(project["id"])
+        with self.connect() as conn:
+            # an agent retrying after a lost response must not log the same thing twice
+            conn.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", (f"entry:{pid}:{actor}",))
+            row = conn.execute(
+                "SELECT id FROM protocol_entries WHERE project_id = %s AND author_subject = %s AND kind = %s "
+                "AND title = %s AND body = %s AND created_at > now() - interval '10 minutes'",
+                (pid, actor, kind, title, body)).fetchone()
+            if row:
+                return {"id": row["id"], "duplicate": True}
+            row = conn.execute(
+                "INSERT INTO protocol_entries (project_id, author_subject, kind, title, body) "
+                "VALUES (%s, %s, %s, %s, %s) RETURNING id", (pid, actor, kind, title, body)).fetchone()
+            self._audit_entry(conn, pid, actor, "entry.added", {"id": row["id"], "title": title})
+        return {"id": row["id"], "duplicate": False}
+
+    def list_entries(self, slug: str, subject: str, is_admin: bool = False, pattern: str = "", kind: str = "",
+                     limit: int = 20, before_id: int | None = None, entry_id: int | None = None) -> list[dict]:
+        """Newest first. pattern is a case-insensitive substring of title or body."""
+        project = self.get_protocol(slug, subject, is_admin, research=True)
+        where, params = ["e.project_id = %s"], [uuid.UUID(project["id"])]
+        if pattern:
+            like = "%" + pattern.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+            where.append("(e.title ILIKE %s OR e.body ILIKE %s)")
+            params += [like, like]
+        for clause, value in (("e.kind = %s", kind), ("e.id < %s", before_id), ("e.id = %s", entry_id)):
+            if value:
+                where.append(clause)
+                params.append(value)
+        with self.connect() as conn:
+            rows = conn.execute(
+                "SELECT e.id, e.kind, e.title, e.body, e.author_subject, u.email AS author_email, e.created_at, e.updated_at "
+                "FROM protocol_entries e JOIN users u ON u.subject = e.author_subject "
+                f"WHERE {' AND '.join(where)} ORDER BY e.id DESC LIMIT %s", (*params, min(max(limit, 1), 100))).fetchall()
+        return [{**r, "created_at": r["created_at"].isoformat(), "updated_at": r["updated_at"].isoformat()} for r in rows]
+
+    def _editable_entry(self, conn, slug: str, entry_id: int, actor: str, is_admin: bool) -> dict:
+        row = conn.execute(
+            "SELECT e.*, m.role FROM protocol_entries e JOIN projects p ON p.id = e.project_id "
+            "LEFT JOIN project_memberships m ON m.project_id = p.id AND m.subject = %s "
+            "WHERE p.slug = %s AND e.id = %s FOR UPDATE OF e", (actor, slug, entry_id)).fetchone()
+        if row is None:
+            raise ProjectNotFound("entry not found")
+        if not (is_admin or row["role"] == "owner" or (row["role"] == "editor" and row["author_subject"] == actor)):
+            raise AccessDenied("only the author or a project owner can change this entry")
+        return row
+
+    def update_entry(self, slug: str, entry_id: int, actor: str, kind: str, title: str, body: str,
+                     is_admin: bool = False) -> dict:
+        kind, title, body = _clean_entry(kind, title, body)
+        with self.connect() as conn:
+            old = self._editable_entry(conn, slug, entry_id, actor, is_admin)
+            conn.execute("UPDATE protocol_entries SET kind = %s, title = %s, body = %s, updated_at = now() WHERE id = %s",
+                         (kind, title, body, entry_id))
+            self._audit_entry(conn, old["project_id"], actor, "entry.updated",
+                              {"id": entry_id, "previous": {k: old[k] for k in ("kind", "title", "body")}})
+        return {"id": entry_id}
+
+    def delete_entry(self, slug: str, entry_id: int, actor: str, is_admin: bool = False) -> dict:
+        with self.connect() as conn:
+            old = self._editable_entry(conn, slug, entry_id, actor, is_admin)
+            conn.execute("DELETE FROM protocol_entries WHERE id = %s", (entry_id,))
+            self._audit_entry(conn, old["project_id"], actor, "entry.deleted",  # history is never lost
+                              {"id": entry_id, "previous": {k: old[k] for k in ("kind", "title", "body", "author_subject")}})
+        return {"id": entry_id, "deleted": True}
+
+    def _audit_entry(self, conn, project_id, actor: str, event: str, details: dict) -> None:
+        conn.execute("INSERT INTO audit_events (project_id, actor_subject, event_type, details) VALUES (%s, %s, %s, %s)",
+                     (project_id, actor, event, Jsonb(details)))
+
+    def set_now(self, slug: str, actor: str, text: str) -> dict:
+        """One line per person; an empty text removes it."""
+        pid = uuid.UUID(self._writer(slug, actor)["id"])
+        text = " ".join(text.split())
+        if len(text) > MAX_NOW_CHARS:
+            raise ValueError(f"the Now line must be at most {MAX_NOW_CHARS} characters")
+        with self.connect() as conn:
+            if text:
+                conn.execute(
+                    "INSERT INTO protocol_now (project_id, subject, text) VALUES (%s, %s, %s) "
+                    "ON CONFLICT (project_id, subject) DO UPDATE SET text = EXCLUDED.text, updated_at = now()",
+                    (pid, actor, text))
+            else:
+                conn.execute("DELETE FROM protocol_now WHERE project_id = %s AND subject = %s", (pid, actor))
+        return {"project_slug": slug, "now": text}
+
+    def team_state(self, slug: str, subject: str, is_admin: bool = False, entries: int = 8) -> dict:
+        """Now lines of current writers (newest first), who has none, and the latest entries."""
+        pid = uuid.UUID(self.get_protocol(slug, subject, is_admin, research=True)["id"])
+        with self.connect() as conn:
+            rows = conn.execute(
+                "SELECT m.subject, u.email, n.text, n.updated_at, "
+                "n.updated_at < now() - interval '7 days' AS stale "
+                "FROM project_memberships m JOIN users u ON u.subject = m.subject "
+                "LEFT JOIN protocol_now n ON n.project_id = m.project_id AND n.subject = m.subject "
+                "WHERE m.project_id = %s AND m.role IN ('owner', 'editor') ORDER BY n.updated_at DESC NULLS LAST, u.email",
+                (pid,)).fetchall()
+        return {
+            "now": [{**r, "updated_at": r["updated_at"].isoformat()} for r in rows if r["text"]],
+            "without_now": [r["email"] or r["subject"] for r in rows if not r["text"]],
+            "entries": self.list_entries(slug, subject, is_admin, limit=entries),
+        }
 
     # ---- users, tokens, join ----------------------------------------------
 
@@ -1107,6 +1225,17 @@ class Store:
             conn.execute("INSERT INTO audit_events (project_id, actor_subject, event_type, details) "
                          "VALUES (%s, %s, 'vault.unshared', %s)", (project["id"], actor, Jsonb({"name": name})))
         return {"name": name, "project_slug": project_slug, "unshared": True}
+
+def _clean_entry(kind: str, title: str, body: str) -> tuple[str, str, str]:
+    title, body = " ".join(title.split()), body.replace("\r\n", "\n").strip()  # one-line titles cannot fake header sections
+    if kind not in ENTRY_KINDS:
+        raise ValueError("kind must be incident, decision, or note")
+    if not 1 <= len(title) <= 200:
+        raise ValueError("title must contain 1-200 characters")
+    if len(body) > MAX_ENTRY_BODY:
+        raise ValueError(f"body exceeds {MAX_ENTRY_BODY} characters")
+    return kind, title, body
+
 
 def _hash_token(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()

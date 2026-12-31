@@ -174,3 +174,24 @@ CREATE TABLE IF NOT EXISTS project_research_access (
     PRIMARY KEY (project_id, target_project_id),
     CHECK (project_id <> target_project_id)
 );
+
+-- Team log: one row per incident/decision/note, so writers never contend on the protocol body or grow it.
+CREATE TABLE IF NOT EXISTS protocol_entries (
+    id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    project_id UUID NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    author_subject TEXT NOT NULL REFERENCES users(subject),
+    kind TEXT NOT NULL CHECK (kind IN ('incident', 'decision', 'note')),
+    title TEXT NOT NULL,
+    body TEXT NOT NULL DEFAULT '',
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS protocol_entries_project_idx ON protocol_entries (project_id, id DESC);
+
+CREATE TABLE IF NOT EXISTS protocol_now (
+    project_id UUID NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    subject TEXT NOT NULL REFERENCES users(subject) ON DELETE CASCADE,
+    text TEXT NOT NULL,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (project_id, subject)
+);

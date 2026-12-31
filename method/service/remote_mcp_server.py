@@ -104,6 +104,30 @@ def research_note(projects: list[dict]) -> str:
     )
 
 
+def team_section(state: dict) -> str:
+    """Live team state, placed above the document header so it survives any truncation downstream."""
+    def who(email: str | None, subject: str) -> str:
+        return (email or subject).split("@")[0][:24]
+
+    lines = ["## Team now (live; set yours with `now_set`)"]
+    for n in state["now"][:40]:
+        text = n["text"] if len(n["text"]) <= 100 else n["text"][:99] + "…"
+        lines.append(f"- {who(n['email'], n['subject'])} ({n['updated_at'][:10]}{', STALE' if n['stale'] else ''}): {text}")
+    if len(state["now"]) > 40:
+        lines.append(f"- … {len(state['now']) - 40} more: `team_now`")
+    if state["without_now"]:
+        names = ", ".join(who(e, e) for e in state["without_now"][:10])
+        lines.append(f"- No Now line ({len(state['without_now'])}): {names}{' …' if len(state['without_now']) > 10 else ''}")
+    lines.append("")
+    lines.append("## Latest entries (newest first; log with `entry_add`, search with `entry_list`)")
+    for x in state["entries"]:
+        title = x["title"] if len(x["title"]) <= 90 else x["title"][:89] + "…"
+        lines.append(f"- #{x['id']} {x['created_at'][:10]} {x['kind']}: {title} — {who(x['author_email'], x['author_subject'])}")
+    if not state["entries"]:
+        lines.append("- none yet")
+    return "\n".join(lines) + "\n\n"
+
+
 def _protocol_file(slug: str, content: str, command: str, *args: str) -> str:
     if not SLUG_RE.fullmatch(slug):
         raise ValueError("invalid project slug")
@@ -191,7 +215,8 @@ def create_server(store: Store | None = None, token_verifier: TokenVerifier | No
         raise RuntimeError("MCP_ALLOWED_HOSTS must contain the public host name")
     app = FastMCP(
         "Evidence",
-        instructions=("Read and update the authenticated user's central Evidence project protocols. Some projects also grant "
+        instructions=("Read and update the authenticated user's central Evidence project protocols. Log incidents and "
+                      "decisions with `entry_add` and your current work with `now_set`; edit the body only for plans and gates. Some projects also grant "
                       "read-only research access to other projects: call `protocol_research_projects` to see them, read their "
                       "headers, then search their content and vault when your own project does not hold the answer."),
         token_verifier=verifier,
@@ -270,7 +295,8 @@ def create_server(store: Store | None = None, token_verifier: TokenVerifier | No
         return {
             "project_slug": project_slug,
             "revision": protocol["revision"],
-            "header": _protocol_file(project_slug, protocol["content"], "header")
+            "header": team_section(store.team_state(project_slug, subject, is_admin))
+            + _protocol_file(project_slug, protocol["content"], "header")
             + research_note(store.research_projects(subject) if protocol["role"] else []),
         }
 
@@ -313,11 +339,54 @@ def create_server(store: Store | None = None, token_verifier: TokenVerifier | No
             args.append(pattern)
         elif mode == "incidents" and pattern:
             args.append(pattern)
-        return {
-            "project_slug": project_slug,
-            "revision": protocol["revision"],
-            "result": _protocol_file(project_slug, protocol["content"], "search", *args),
-        }
+        entries = []
+        if mode in {"grep", "incidents"}:
+            entries = store.list_entries(project_slug, subject, is_admin, pattern,
+                                         "incident" if mode == "incidents" else "", 20)
+        try:
+            result = _protocol_file(project_slug, protocol["content"], "search", *args)
+        except subprocess.CalledProcessError:  # the script exits 1 on no match
+            if not entries:
+                raise
+            result = ""
+        return {"project_slug": project_slug, "revision": protocol["revision"], "result": result, "entries": entries}
+
+    @app.tool()
+    def entry_add(project_slug: str, kind: str, title: str, body: str = "") -> dict:
+        """Log an incident, decision or note. Use this instead of protocol_update for anything that happened:
+        it never conflicts with other writers and does not grow the protocol body."""
+        subject, _, _ = _identity()
+        return store.add_entry(project_slug, subject, kind, title, body)
+
+    @app.tool()
+    def entry_list(project_slug: str, pattern: str = "", kind: str = "", limit: int = 20, before_id: int = 0) -> list[dict]:
+        """Search the team log, newest first. Page back with before_id = the last id returned."""
+        subject, _, is_admin = _identity()
+        return store.list_entries(project_slug, subject, is_admin, pattern[:256], kind, limit, before_id or None)
+
+    @app.tool()
+    def entry_update(project_slug: str, entry_id: int, kind: str, title: str, body: str) -> dict:
+        """Correct an entry (its author or a project owner); the previous text is kept in the audit history."""
+        subject, _, is_admin = _identity()
+        return store.update_entry(project_slug, entry_id, subject, kind, title, body, is_admin)
+
+    @app.tool()
+    def entry_delete(project_slug: str, entry_id: int) -> dict:
+        """Delete an entry (its author or a project owner); its text is kept in the audit history."""
+        subject, _, is_admin = _identity()
+        return store.delete_entry(project_slug, entry_id, subject, is_admin)
+
+    @app.tool()
+    def now_set(project_slug: str, text: str) -> dict:
+        """Set your one-line "what I am doing now" for this project (empty text clears it)."""
+        subject, _, _ = _identity()
+        return store.set_now(project_slug, subject, text)
+
+    @app.tool()
+    def team_now(project_slug: str) -> dict:
+        """Every writer's Now line, who has none, and the latest entries."""
+        subject, _, is_admin = _identity()
+        return store.team_state(project_slug, subject, is_admin)
 
     @app.tool()
     def protocol_update(
@@ -499,7 +568,8 @@ def create_server(store: Store | None = None, token_verifier: TokenVerifier | No
             store.touch_read(slug, token.subject, protocol["revision"], "hook")
             return {"project_slug": slug, "name": protocol["name"], "revision": protocol["revision"],
                     "updated_at": protocol["updated_at"].isoformat(),
-                    "header": _protocol_file(slug, protocol["content"], "header")
+                    "header": team_section(store.team_state(slug, token.subject))
+                    + _protocol_file(slug, protocol["content"], "header")
                     + research_note(store.research_projects(token.subject) if protocol["role"] else [])}
 
         try:

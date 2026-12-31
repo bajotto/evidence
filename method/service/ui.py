@@ -25,6 +25,7 @@ from starlette.responses import FileResponse, HTMLResponse, JSONResponse, PlainT
 
 from method.service.markdown_view import render as render_markdown
 from method.service.store import AccessDenied, ProjectNotFound, RevisionConflict, Store
+from method.service.store import ENTRY_KINDS, MAX_ENTRY_BODY, MAX_NOW_CHARS
 
 GOOGLE_DISCOVERY = "https://accounts.google.com/.well-known/openid-configuration"
 GOOGLE_ISSUERS = ("https://accounts.google.com", "accounts.google.com")
@@ -62,7 +63,9 @@ FLASH = {"created": "Secret created.", "saved": "Changes saved.", "shared": "Sha
          "revoked": "Evidence secret revoked.", "user-created": "User created.", "user-updated": "User updated.",
          "user-deleted": "User deleted.", "category-created": "Category added.", "project-created": "Project created.",
          "member-added": "Member added.", "member-removed": "Member removed.",
-         "protocol-saved": "Protocol saved as a new revision."}
+         "protocol-saved": "Protocol saved as a new revision.",
+         "entry-added": "Entry added.", "entry-saved": "Entry saved.", "entry-deleted": "Entry deleted.",
+         "now-saved": "Your Now line is saved."}
 BASE_JS = (
     "document.addEventListener('submit',e=>{const m=e.target.dataset&&e.target.dataset.confirm;if(m&&!confirm(m))e.preventDefault();});"
     "document.addEventListener('change',e=>{const t=e.target,id=t.dataset&&t.dataset.mask;"
@@ -78,7 +81,7 @@ BASE_JS = (
     "body:new URLSearchParams({csrf:document.body.dataset.csrf,name:t.dataset.autoload})});"
     "if(r.ok){t.value=(await r.json()).value;t.defaultValue=t.value;}}finally{t.disabled=false;}});")
 NAV_FOR = (("/ui/vault", "secrets"), ("/ui/secret", "secrets"), ("/ui/token", "token"), ("/ui/users", "users"),
-           ("/ui/tokens", "users"), ("/ui/project", "projects"), ("/ui/protocol", "projects"), ("/ui/categories", "categories"))
+           ("/ui/tokens", "users"), ("/ui/project", "projects"), ("/ui/protocol", "projects"), ("/ui/team", "projects"), ("/ui/categories", "categories"))
 GOOGLE_G = (
     "<svg width='20' height='20' viewBox='0 0 48 48' aria-hidden='true'>"
     "<path fill='#EA4335' d='M24 9.5c3.5 0 6.6 1.2 9.1 3.6l6.8-6.8C35.8 2.4 30.3 0 24 0 14.6 0 6.5 5.4 2.6 13.2l7.9 6.1C12.4 13.6 17.7 9.5 24 9.5z'/>"
@@ -739,6 +742,120 @@ def register_ui(app, store: Store, public_url: str, google_client_id: str, googl
     async def projects_get(request):
         return await guarded(request, projects_page, admin=False)
 
+    # ---- team log: Now lines and entries ------------------------------------
+
+    def entry_fields(entry: dict | None = None) -> str:
+        entry = entry or {"kind": "incident", "title": "", "body": ""}
+        options = "".join(f"<option{' selected' if k == entry['kind'] else ''}>{k}</option>" for k in ENTRY_KINDS)
+        return (f"<label>Kind<select name='kind'>{options}</select></label>"
+                f"<label>Title<input name='title' required maxlength='200' value='{e(entry['title'])}'></label>"
+                f"<label>Details (Markdown)<textarea name='body' rows='8' maxlength='{MAX_ENTRY_BODY}'>{e(entry['body'])}</textarea></label>")
+
+    def team_page(slug: str, pattern: str, kind: str, before: str):
+        def render(sess, _f):
+            csrf, q = sess["csrf"], e(urllib.parse.quote(slug))
+            project = store.get_protocol(slug, sess["sub"], sess["admin"])
+            state = store.team_state(slug, sess["sub"], sess["admin"], entries=1)
+            entries = store.list_entries(slug, sess["sub"], sess["admin"], pattern[:256],
+                                         kind if kind in ENTRY_KINDS else "", 50, int(before) if before.isdigit() else None)
+            writer = project["role"] in ("owner", "editor")
+            now_rows = "".join(
+                f"<tr><td>{mail(n['email'] or n['subject'])}</td><td>{e(n['text'])}</td>"
+                f"<td><small class='muted'>{e(n['updated_at'][:10])}</small>{' <span class=badge>stale</span>' if n['stale'] else ''}</td></tr>"
+                for n in state["now"])
+            now_box = (f"<div class='team-now'><table class='striped'><tr><th>Who</th><th>Now</th><th>Updated</th></tr>{now_rows}</table></div>"
+                       if now_rows else "<p class='muted'>Nobody has set a Now line yet.</p>")
+            if state["without_now"]:
+                now_box += f"<p class='muted'>No Now line: {', '.join(mail(x) for x in state['without_now'])}</p>"
+            add = ""
+            if writer:
+                mine = next((n["text"] for n in state["now"] if n["subject"] == sess["sub"]), "")
+                now_box += form_html("/ui/team/now", csrf, {"slug": slug}, "Save", False,
+                                     f"<input name='text' maxlength='{MAX_NOW_CHARS}' value='{e(mine)}' aria-label='Your Now line' "
+                                     "placeholder='What you are doing now (empty clears it)'>")
+                add = ("<details class='create'><summary role='button'>+ New entry</summary>"
+                       f"<form method='post' action='/ui/team/add'><input type='hidden' name='csrf' value='{e(csrf)}'>"
+                       f"<input type='hidden' name='slug' value='{e(slug)}'>{entry_fields()}<button>Add entry</button></form></details>")
+            options = "<option value=''>Any kind</option>" + "".join(
+                f"<option{' selected' if k == kind else ''}>{k}</option>" for k in ENTRY_KINDS)
+            search = (f"<form method='get' action='/ui/team'><input type='hidden' name='slug' value='{e(slug)}'>"
+                      f"<fieldset role='group'><input type='search' name='q' value='{e(pattern)}' placeholder='Search entries' aria-label='Search entries'>"
+                      f"<select name='kind' aria-label='Kind'>{options}</select><button>Search</button></fieldset></form>")
+            items = ""
+            for x in entries:
+                actions = ""
+                if sess["admin"] or project["role"] == "owner" or (writer and x["author_subject"] == sess["sub"]):
+                    actions = (f"<a role='button' class='outline secondary compact' href='/ui/team/edit?slug={q}&id={x['id']}'>Edit</a> "
+                               + form_html("/ui/team/delete", csrf, {"slug": slug, "id": x["id"]}, "Delete",
+                                           confirm="Delete this entry?", cls="danger"))
+                if actions:
+                    actions = f"<div class='entry-actions'>{actions}</div>"
+                items += (f"<article class='entry'><header><span class='badge'>{e(x['kind'])}</span> <strong>{e(x['title'])}</strong><br>"
+                          f"<small class='muted'>#{x['id']} &middot; {e(x['created_at'][:16].replace('T', ' '))} by "
+                          f"{mail(x['author_email'] or x['author_subject'])}</small></header>"
+                          f"<p class='entry-body'>{e(x['body'])}</p>{actions}</article>")
+            if not entries:
+                items = "<p class='muted'>No entries found.</p>"
+            elif len(entries) == 50:
+                older = urllib.parse.urlencode({"slug": slug, "q": pattern, "kind": kind, "before": entries[-1]["id"]})
+                items += f"<p><a role='button' class='outline secondary' href='/ui/team?{e(older)}'>Older entries</a></p>"
+            body = (f"<p><a href='/ui/protocol?slug={q}'>&larr; Protocol</a></p>" + head(f"{project['name']}: team log")
+                    + f"<article><header>Team now</header>{now_box}</article>" + add + search + items)
+            return page("Team log", body, csrf, admin=sess["admin"])
+        return render
+
+    @app.custom_route("/ui/team", methods=["GET"], include_in_schema=False)
+    async def team_get(request):
+        q = request.query_params
+        return await guarded(request, team_page(q.get("slug", ""), q.get("q", ""), q.get("kind", ""), q.get("before", "")),
+                             admin=False)
+
+    def entry_edit_page(slug: str, entry_id: str):
+        def render(sess, _f):
+            found = store.list_entries(slug, sess["sub"], sess["admin"], entry_id=int(entry_id)) if entry_id.isdigit() else []
+            if not found or not int(entry_id):
+                raise ProjectNotFound("entry not found")
+            q = e(urllib.parse.quote(slug))
+            body = (f"<p><a href='/ui/team?slug={q}'>&larr; Team log</a></p>" + head(f"Edit entry #{entry_id}")
+                    + f"<article><form method='post' action='/ui/team/update'><input type='hidden' name='csrf' value='{e(sess['csrf'])}'>"
+                      f"<input type='hidden' name='slug' value='{e(slug)}'><input type='hidden' name='id' value='{e(entry_id)}'>"
+                      f"{entry_fields(found[0])}<button>Save</button></form></article>")
+            return page("Edit entry", body, sess["csrf"], admin=sess["admin"])
+        return render
+
+    @app.custom_route("/ui/team/edit", methods=["GET"], include_in_schema=False)
+    async def team_edit_get(request):
+        q = request.query_params
+        return await guarded(request, entry_edit_page(q.get("slug", ""), q.get("id", "")), admin=False)
+
+    def team_action(fn, msg: str):
+        async def route(request: Request):
+            def handler(sess, f):
+                fn(sess, f)
+                return back(f"/ui/team?slug={urllib.parse.quote(f['slug'])}", msg)
+            return await guarded(request, handler, True, admin=False)
+        return route
+
+    @app.custom_route("/ui/team/now", methods=["POST"], include_in_schema=False)
+    async def team_now_post(request):
+        return await team_action(lambda s, f: store.set_now(f["slug"], s["sub"], f.get("text", "")), "now-saved")(request)
+
+    @app.custom_route("/ui/team/add", methods=["POST"], include_in_schema=False)
+    async def team_add(request):
+        return await team_action(lambda s, f: store.add_entry(
+            f["slug"], s["sub"], f.get("kind", ""), f.get("title", ""), f.get("body", "")), "entry-added")(request)
+
+    @app.custom_route("/ui/team/update", methods=["POST"], include_in_schema=False)
+    async def team_update(request):
+        return await team_action(lambda s, f: store.update_entry(
+            f["slug"], int(f["id"]), s["sub"], f.get("kind", ""), f.get("title", ""), f.get("body", ""), s["admin"]),
+            "entry-saved")(request)
+
+    @app.custom_route("/ui/team/delete", methods=["POST"], include_in_schema=False)
+    async def team_delete(request):
+        return await team_action(lambda s, f: store.delete_entry(f["slug"], int(f["id"]), s["sub"], s["admin"]),
+                                 "entry-deleted")(request)
+
     # ---- the protocol document (what EVIDENCE_PROTOCOL.md used to be) ------
 
     def sync_badge(m: dict) -> str:
@@ -761,7 +878,8 @@ def register_ui(app, store: Store, public_url: str, google_client_id: str, googl
 
     def protocol_tabs(slug: str, role: str | None, admin: bool, current: bool = True) -> str:
         q = e(urllib.parse.quote(slug))
-        out = (f"<a role='button' class='outline secondary compact' href='/ui/protocol/history?slug={q}'>History</a>"
+        out = (f"<a role='button' class='outline secondary compact' href='/ui/team?slug={q}'>Team log</a>"
+               f"<a role='button' class='outline secondary compact' href='/ui/protocol/history?slug={q}'>History</a>"
                f"<a role='button' class='outline secondary compact' href='/ui/protocol/raw?slug={q}'>Download .md</a>")
         if role in ("owner", "editor") and current:
             out += f"<a role='button' class='compact' href='/ui/protocol/edit?slug={q}'>Edit</a>"
