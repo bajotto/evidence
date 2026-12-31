@@ -64,4 +64,4 @@ python3 evidence_install.py project --target /path/to/project --agent claude \
   --confirm-project-linked --dry-run
 ```
 
-Review the generated `.mcp.json` and `.claude/rules/evidence-central.md` before rerunning without `--dry-run`. If the machine's global standalone hook is installed, rerun `./claude/install.sh` to install its central-aware version; it skips local protocol injection for central projects and adds a pointer to MCP. The hook does not fetch live state itself. Remote OAuth behavior has not yet been verified against a live Claude Code install.
+Review the generated `.mcp.json` and `.claude/rules/evidence-central.md` before rerunning without `--dry-run`. If the machine's global standalone hook is installed, rerun `./claude/install.sh` to install its central-aware version; it skips local protocol injection for central projects and, when `EVIDENCE_TOKEN` is set, fetches the live header (including the team section) from the service. Remote OAuth behavior has not yet been verified against a live Claude Code install.

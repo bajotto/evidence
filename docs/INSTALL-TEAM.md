@@ -364,7 +364,15 @@ cd ~/evidence && git pull
 cd method/service && docker compose up -d --build
 ```
 
-Take a database backup first (A8). Members re-run `./claude/install.sh` / `./devin/install.sh` after pulling.
+Take a database backup first (A8).
+
+**Every member, after an upgrade:**
+
+1. `cd ~/evidence && git pull`
+2. Claude Code and Devin, once per machine: `./claude/install.sh` and/or `./devin/install.sh` (updates the header hook).
+3. Every agent, in each joined repository: run the B3 `join` command again with that `--agent`. It updates an unedited rule file; if you edited it, it stops and you merge by hand.
+
+Codex, Cursor and Trae get no header hook from these steps. They see the team log only when the agent follows the rule file and calls the MCP tools.
 
 ## Troubleshooting
 

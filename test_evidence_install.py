@@ -9,7 +9,7 @@ import tomllib
 import unittest
 from pathlib import Path
 
-from evidence_install import apply_changes, project_config, server_config
+from evidence_install import TEAM_RULE, apply_changes, project_config, server_config
 
 
 class InstallerTests(unittest.TestCase):
@@ -219,6 +219,23 @@ class InstallerTests(unittest.TestCase):
         finally:
             evidence_install.urllib.request.urlopen = original
         self.assertEqual(seen["ua"], "evidence-installer/1.0")  # never Python-urllib, which CDNs commonly block
+    def test_rerun_updates_an_unedited_old_rule_but_not_an_edited_one(self):
+        for agent in ("claude", "devin", "codex", "cursor", "trae"):
+            with self.subTest(agent=agent), tempfile.TemporaryDirectory() as directory:
+                target = Path(directory)
+                outputs = project_config(target, agent, "https://evidence.example.com/mcp", "demo-project", True, "EVIDENCE_TOKEN")
+                rule, new = next((p, c) for p, c in outputs.items() if TEAM_RULE in c)
+                old = new.replace(TEAM_RULE, "")
+                rule.parent.mkdir(parents=True, exist_ok=True)
+                rule.write_text(old, encoding="utf-8")
+                with contextlib.redirect_stdout(io.StringIO()):
+                    apply_changes({rule: new}, False, target)
+                self.assertEqual(rule.read_text(encoding="utf-8"), new)
+                if agent != "codex":  # AGENTS.md is a managed section, merged separately
+                    rule.write_text(old + "my own note\n", encoding="utf-8")
+                    with self.assertRaises(ValueError):
+                        apply_changes({rule: new}, False, target)
+
 
 if __name__ == "__main__":
     unittest.main()

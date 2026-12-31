@@ -19,6 +19,12 @@ ROOT = Path(__file__).resolve().parent
 MARKER_START = "<!-- evidence-central:start -->"
 MARKER_END = "<!-- evidence-central:end -->"
 DRY_RUN_SLUG = "dry-run-preview"
+# Added to the generated rules after their first release; a rule that differs only by this is safe to update.
+TEAM_RULE = (
+    "On shared projects, keep per-person status and log lines out of the protocol body: set your one line with "
+    "`now_set`, add dated incidents, decisions and notes with `entry_add`, and read teammates' with `team_now` "
+    "and `entry_list`.\n"
+)
 SLUG_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{1,62})[a-z0-9]$")
 
 
@@ -123,6 +129,7 @@ def make_instructions(client: str, slug: str, server_url: str) -> str:
         "Use `protocol_get` for the full body and `protocol_search` for hypotheses, incidents, and phases. "
         "For edits, call `protocol_update` with the revision you read; stop and reread if it reports a conflict. "
         "Do not treat a local EVIDENCE_PROTOCOL.md export as authoritative.\n"
+        + TEAM_RULE
     )
     if client == "codex":
         return f"{MARKER_START}\n{body}{MARKER_END}\n"
@@ -224,7 +231,8 @@ def apply_changes(outputs: dict[Path, str | bytes], dry_run: bool, target_root: 
             current = path.read_bytes() if isinstance(content, bytes) else path.read_text(encoding="utf-8")
             if current == content:
                 continue
-            if path.name not in {".mcp.json", "mcp.json", "mcp_config.json", "config.toml", "AGENTS.md"}:
+            outdated_rule = isinstance(content, str) and TEAM_RULE in content and current == content.replace(TEAM_RULE, "")
+            if not outdated_rule and path.name not in {".mcp.json", "mcp.json", "mcp_config.json", "config.toml", "AGENTS.md"}:
                 raise ValueError(f"refusing to overwrite existing file with different content: {path}")
             changes.append((path, content, "UPDATE"))
         else:
