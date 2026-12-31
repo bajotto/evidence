@@ -210,7 +210,7 @@ Search tool installed with this hook: `/home/main/.claude/hooks/protocol-search.
   first, within the hook's limit; (d) pilot with 3-5 real people, 100% pass.
 - **Status:** ⏳ (a)-(c) pass locally (`method/service/test_team.py`,
   throwaway PostgreSQL 17, 82/82 service tests; header 7,369 characters with
-  30 Now lines). Rehearsal on a local server with 5 scripted users (real MCP client over HTTP and the real session hook): 14/14 checks, starting from the previously committed schema; Team log page checked in a browser (desktop and phone width). A teammate's new entry reaches an agent at its next prompt, not mid-task. (d) with real people not run; not deployed.
+  30 Now lines). Rehearsal on a local server with 5 scripted users (real MCP client over HTTP and the real session hook): 14/14 checks, starting from the previously committed schema; Team log page checked in a browser (desktop and phone width). A teammate's new entry reaches an agent at its next prompt, not mid-task. (d) with real people not run. Deployed 2026-12-31 (f351fd5); live read-only check through MCP passed (team_now, entry_list), no writes made to production.
 
 ## 2. Phases
 
