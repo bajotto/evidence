@@ -233,5 +233,30 @@ fi
 
 rm -rf "$PROTO_TMP"
 
+# --- quiet after tool calls, and session start under the size limit ---
+Q="$(mktemp -d)"
+printf '# P\n\n## 1. Testable hypotheses\n\n**Status:** Phase 1 — quiet test\n' > "$Q/EVIDENCE_PROTOCOL.md"
+run_hook() { # event session [agent]
+  printf '{"cwd":"%s","hook_event_name":"%s","session_id":"%s","agent_id":"%s"}' "$Q" "$1" "$2" "${3:-}" \
+    | XDG_CACHE_HOME="$Q/cache" bash "$HEADER" hook 2>/dev/null
+}
+[ -n "$(run_hook UserPromptSubmit s1)" ] && pass "prompt gets the header" || fail "prompt got no header"
+[ -z "$(run_hook PostToolUse s1)$(run_hook PostToolUse s1)" ] && pass "tool calls stay quiet while unchanged" || fail "header repeated after a tool call"
+[ -n "$(run_hook UserPromptSubmit s1)" ] && pass "next prompt gets it again" || fail "second prompt got no header"
+[ -n "$(run_hook PostToolUse s1 sub1)" ] && [ -z "$(run_hook PostToolUse s1 sub1)" ] && pass "a subagent gets it once" || fail "subagent header wrong"
+[ -n "$(run_hook PostToolUse s2)" ] && pass "another session gets it" || fail "second session got no header"
+sed -i 's/quiet test/changed status/' "$Q/EVIDENCE_PROTOCOL.md"
+case "$(run_hook PostToolUse s1)" in *"changed status"*) pass "a changed header is sent again";; *) fail "change not sent";; esac
+[ -z "$(run_hook PostToolUse s1)" ] && pass "quiet again after the change" || fail "repeated after the change"
+D="$(mktemp -d)"; mkdir -p "$D/hooks"; cp "$HEADER" "$D/hooks/protocol-header.sh"; chmod +x "$D/hooks/protocol-header.sh"
+for f in EVIDENCE ENFORCEMENT_MODEL ENFORCEMENT_CHECKLIST README_SESSIONS; do head -c 6000 /dev/zero | tr '\0' x > "$D/$f.md"; done
+mkdir -p "$Q/.claude"; printf '#!/bin/sh\nhead -c 20000 /dev/zero | tr "\\0" y\necho LIVE-END\n' > "$Q/.claude/session-state.sh"; chmod +x "$Q/.claude/session-state.sh"
+size_of() { printf '{"cwd":"%s"}' "$Q" | CLAUDE_DIR="$D" bash "$SESSION_START" | jq -r '.hookSpecificOutput.additionalContext'; }
+OUT="$(size_of)"
+[ "${#OUT}" -le 10000 ] && pass "session start stays under 10,000 characters with oversized inputs (${#OUT})" || fail "session start too large: ${#OUT}"
+case "$OUT" in *"changed status"*"LIVE-END"*) pass "oversized: header and end of live state kept";; *) fail "oversized: header or live state lost";; esac
+case "$OUT" in *"$D/README_SESSIONS.md"*) pass "files left out are listed by path";; *) fail "left-out file not listed";; esac
+rm -rf "$Q" "$D"
+
 echo "Results: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ] && exit 0 || exit 1

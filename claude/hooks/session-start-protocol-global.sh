@@ -34,14 +34,17 @@ GLOBAL_FILES=(
 
 CONTEXT="LEITURA OBRIGATORIA injetada automaticamente por hook SessionStart global (~/.claude/hooks/session-start-protocol-global.sh) — nao depende de o agente escolher ler."
 
-for f in "${GLOBAL_FILES[@]}"; do
-  if [ -f "$f" ]; then
-    CONTEXT="$CONTEXT
+# Claude Code keeps at most 10,000 characters of one hook output; past that the
+# model only gets a 2 KB preview. So the project state goes first, global docs
+# are inlined while they fit, and the rest are listed by path.
+BUDGET=9500
+RESERVE=800   # room for the list of files that did not fit
 
-=== $f ===
-$(cat "$f")"
-  fi
-done
+# clip TEXT LIMIT HINT - TEXT, or its head and tail when longer than LIMIT
+clip() {
+  if [ "${#1}" -le "$2" ]; then printf '%s' "$1"; return; fi
+  printf '%s\n…[cut to fit, %s]…\n%s' "${1:0:$(($2 - 2100))}" "$3" "${1: -1800}"
+}
 
 find_project_protocol() {
   _d="$1"
@@ -83,7 +86,7 @@ if [ -n "$CENTRAL_MANIFEST" ]; then
   CONTEXT="$CONTEXT
 
 === CENTRAL PROJECT STATE ===
-$PROJECT_CONTEXT"
+$(clip "$PROJECT_CONTEXT" 8000 "call the protocol_header MCP tool for the rest")"
 else
   PROJECT_PROTOCOL="$(find_project_protocol "$CWD" || true)"
   if [ -f "$PROJECT_PROTOCOL" ]; then
@@ -95,7 +98,7 @@ else
       CONTEXT="$CONTEXT
 
 === CURRENT PROTOCOL HEADER (authoritative; full history at $PROJECT_PROTOCOL) ===
-$PROTOCOL_HEADER"
+$(clip "$PROTOCOL_HEADER" 8000 "read the header at the top of $PROJECT_PROTOCOL")"
     else
       CONTEXT="$CONTEXT
 
@@ -135,6 +138,33 @@ $STATE_OUT"
 $PROJECT_STATE retornou erro:
 $STATE_ERR"
   fi
+fi
+
+# Live state gets what is left, but never less than a readable slice
+LIMIT=$((BUDGET - RESERVE))
+if [ "${#CONTEXT}" -gt "$LIMIT" ]; then
+  if [ "$LIMIT" -lt 2500 ]; then LIMIT=2500; fi
+  CONTEXT="$(clip "$CONTEXT" "$LIMIT" "run $PROJECT_STATE to see it all")"
+fi
+
+SKIPPED=""
+for f in "${GLOBAL_FILES[@]}"; do
+  [ -f "$f" ] || continue
+  PIECE="=== $f ===
+$(cat "$f")"
+  if [ $((${#CONTEXT} + ${#PIECE} + 2 + RESERVE)) -le "$BUDGET" ]; then
+    CONTEXT="$CONTEXT
+
+$PIECE"
+  else
+    SKIPPED="$SKIPPED
+- $f"
+  fi
+done
+if [ -n "$SKIPPED" ]; then
+  CONTEXT="$CONTEXT
+
+=== NOT INCLUDED (over the size limit) - read these files before acting ===$SKIPPED"
 fi
 
 # Use stdin instead of --arg to avoid ARG_MAX overflow on large protocols

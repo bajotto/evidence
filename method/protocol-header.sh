@@ -24,6 +24,8 @@ import urllib.request
 from pathlib import Path
 from urllib.parse import urlparse
 
+import hashlib
+
 START = "<!-- PROTOCOL-HEADER:START -->"
 END = "<!-- PROTOCOL-HEADER:END -->"
 MAX_BYTES = 8192
@@ -451,6 +453,21 @@ def central_context(manifest, event="", session_id=""):
     return "\n".join(lines)
 
 
+def already_injected(data, path, text, event):
+    """True when a PostToolUse would repeat exactly what this agent already has. Records what is about to be sent.
+    Keyed by session and agent (a subagent starts without the header); without a session id nothing is remembered."""
+    session = str(data.get("session_id") or "")
+    if not session:
+        return False
+    key = "\0".join((session, str(data.get("agent_id") or ""), str(path.resolve())))
+    slug = "seen-" + hashlib.sha256(key.encode()).hexdigest()[:32]
+    digest = hashlib.sha256(text.encode()).hexdigest()
+    if load_cache(slug).get("digest") == digest:
+        return event == "PostToolUse"
+    save_cache(slug, {"digest": digest})
+    return False
+
+
 def protocol_for(data):
     cwd = Path(data.get("cwd") or os.getcwd())
     tool_input = data.get("tool_input") or {}
@@ -483,8 +500,11 @@ def hook():
             with contextlib.redirect_stdout(io.StringIO()):
                 sync(path)
                 valid = check(path) == 0
-            context.append(header_block(path.read_text(encoding="utf-8")))
-            context.append(f"Header validation: {'PASS' if valid else 'FAIL'} — full protocol: {path}")
+            block = header_block(path.read_text(encoding="utf-8"))
+            status = f"Header validation: {'PASS' if valid else 'FAIL'} — full protocol: {path}"
+            if already_injected(data, path, block + status, event):
+                return 0  # unchanged since it was last sent: stay quiet instead of repeating it after every tool call
+            context += [block, status]
     output = {"hookSpecificOutput": {"hookEventName": event or "UserPromptSubmit", "additionalContext": "\n".join(context)}}
     print(json.dumps(output, ensure_ascii=False))
     return 0

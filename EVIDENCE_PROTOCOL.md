@@ -31,12 +31,12 @@ This is the authoritative current-state summary. The full protocol body is the s
 No PROTOCOL-NOW block in the body — add one right after the header (START/END comment markers named PROTOCOL-NOW).
 
 ## Recent log (newest last, line numbers are real file lines)
-- 2026-09-27 — psycopg3 rejected the container's conninfo (line 486)
 - 2026-09-27 — HTTPS-only issuer check broke loopback staging (line 502)
 - 2026-09-27 — LAN/HTTP URLs rejected outside loopback (line 517)
 - 2026-09-27 — Keycloak tokens arrived without `sub` (line 534)
 - 2026-09-27 — protocol body silently discarded on write (line 547)
 - 2026-12-08 — committed test always failed, unnoticed (line 562)
+- 2026-12-31 — hooks flooded the context and truncated the session start (line 575)
 
 ## Non-negotiable gates
 - Phase 1 is read-only discovery; Phase 2 must test 3–5 real cases.
@@ -48,7 +48,7 @@ No PROTOCOL-NOW block in the body — add one right after the header (START/END 
 - 1. Testable hypotheses (line 67)
 - 2. Phases (line 215)
 - 3. Incident log (line 352)
-- 4. Checklist for the next session (line 577)
+- 4. Checklist for the next session (line 591)
 
 ## Full-text search (do not read the whole body just to find one thing)
 Search tool installed with this hook: `/home/main/.claude/hooks/protocol-search.sh`.
@@ -571,6 +571,20 @@ call references the local before assignment.
 passed, and the full suite went 74/74.
 **Lesson:** no CI means a test committed broken stays broken silently —
 the failure only surfaced because an unrelated change re-ran the suite.
+
+### Incident: 2026-12-31 (m) — hooks flooded the context and truncated the session start
+**What happened:** in one long standalone session the PostToolUse hook injected the
+unchanged header 159 times (about 498,000 characters), and the SessionStart output
+(16.2 KB) reached the model only as a 2 KB preview, without the project state.
+**Root cause:** only central mode remembered what it had already sent; and Claude Code
+keeps at most 10,000 characters per hook output.
+**Fixed by:** standalone mode remembers a digest per session, agent and protocol and is
+silent after tool calls while it is unchanged; session start puts the project state
+first, stays under 9,500 characters and lists by path what did not fit.
+**Evidence:** real Claude Code run with 5 tool calls, before: 5 repeats and a truncated
+start; after: 0 repeats, 8,726 characters, and the state present again after `/compact`.
+4 new tests fail on the previous code. The Devin standalone hook is not changed.
+**Lesson:** "the hook printed it" is not "the model received it"; check the transcript.
 
 ---
 
