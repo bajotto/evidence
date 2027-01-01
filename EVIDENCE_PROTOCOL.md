@@ -31,7 +31,7 @@ This is the authoritative current-state summary. The full protocol body is the s
 as of 2026-12-31
 - 2026-12-31: hooks fix for Claude Code and Devin published (971b37f, 9c00f0c); service answering after deploy.
 - Open: pilot with 3-5 real people (H8 d) not run; members must rerun the standalone installer to get the new hooks.
-- Open: mid-turn resend after a Devin compaction is covered by test only; a deploy leaves the service unavailable for a while.
+- Open: mid-turn resend after a Devin compaction is covered by test only; a push to master deploys by itself, with a few seconds of 502.
 
 ## Recent log (newest last, line numbers are real file lines)
 - 2026-09-27 — Keycloak tokens arrived without `sub` (line 574)
@@ -39,7 +39,7 @@ as of 2026-12-31
 - 2026-12-08 — committed test always failed, unnoticed (line 602)
 - 2026-12-31 — hooks flooded the context and truncated the session start (line 615)
 - 2026-12-31 — Devin's own hooks never ran inside repositories (line 630)
-- 2026-12-31 — the service is unavailable while a deploy swaps containers (line 644)
+- 2026-12-31 — a 90 s outage wrongly attributed to the deploy (line 644)
 
 ## Non-negotiable gates
 - Phase 1 is read-only discovery; Phase 2 must test 3–5 real cases.
@@ -51,7 +51,7 @@ as of 2026-12-31
 - 1. Testable hypotheses (line 76)
 - 2. Phases (line 255)
 - 3. Incident log (line 392)
-- 4. Checklist for the next session (line 655)
+- 4. Checklist for the next session (line 661)
 
 ## Full-text search (do not read the whole body just to find one thing)
 Search tool installed with this hook: `/home/main/.claude/hooks/protocol-search.sh`.
@@ -66,7 +66,7 @@ Search tool installed with this hook: `/home/main/.claude/hooks/protocol-search.
 as of 2026-12-31
 - 2026-12-31: hooks fix for Claude Code and Devin published (971b37f, 9c00f0c); service answering after deploy.
 - Open: pilot with 3-5 real people (H8 d) not run; members must rerun the standalone installer to get the new hooks.
-- Open: mid-turn resend after a Devin compaction is covered by test only; a deploy leaves the service unavailable for a while.
+- Open: mid-turn resend after a Devin compaction is covered by test only; a push to master deploys by itself, with a few seconds of 502.
 <!-- PROTOCOL-NOW:END -->
 **Last updated:** 2026-12-31
 **Status:** Phase 4 (Monitor) — central service live on Coolify and answering over HTTPS; team log deployed (H8 a-c pass); hooks deliver the header within the size limit and only when it changes (H9 pass on Claude Code and Devin CLI); pilot with real people (H8 d) still pending. Google sign-in was not re-checked in this update.
@@ -641,14 +641,20 @@ copy; `PostCompaction` makes the header be sent again.
 **Lesson:** verify an installer where people work (inside a repository), and read which
 script actually ran, not only that the expected text appeared.
 
-### Incident: 2026-12-31 (o) — the service is unavailable while a deploy swaps containers
-**What happened:** right after the deploy of 971b37f the service answered 502; after
-9c00f0c it answered 530 for about 90 seconds after Coolify reported "finished", then 200.
-**Root cause:** not established. Container replacement with no overlap is the likely
-reason, not verified.
-**Not fixed.** Until it is: deploy at a quiet time and treat "finished" as not yet
-"answering"; poll `/health`.
-**Lesson:** a deploy is done when the health check passes, not when the deployer says so.
+### Incident: 2026-12-31 (o) — a 90 s outage wrongly attributed to the deploy
+**What happened:** after publishing 9c00f0c the public address answered 530 for about 90
+seconds. This entry first said the deploy's container swap was the likely reason. Wrong.
+**Root cause:** another agent session on the operator's machine restarted the shared
+Cloudflare tunnel service during the deploy. The service hung on stop until systemd
+killed it after 90 s. Read from the system journal of the app server.
+**What a deploy really costs:** the app publishes a fixed host port, so Coolify removes the
+old container before starting the new one: a few seconds of 502 (the app is ready about
+2 s after its container starts).
+**Also found:** a push to `master` already deploys by itself. The manual deploy requests
+made on the same day caused a second swap each time, and a documentation-only push was
+deployed although it had been reported as not deployed.
+**Rule:** do not request a deploy after pushing; check the deployment list and `/health`.
+Before blaming a deploy for an outage, read what else ran on the server at that second.
 
 ---
 
@@ -658,7 +664,8 @@ reason, not verified.
 - [ ] Run the H8 (d) pilot with 3-5 real people before calling the team log ready
 - [ ] Ask members to update: `git pull`, then `./claude/install.sh` (standalone Claude
   Code) or `./devin/install.sh` (Devin); rerun the Devin one if Claude hooks are removed
-- [ ] Incident (o): find out why a deploy leaves the service unavailable
+- [ ] Optional: remove the few seconds of 502 per deploy (needs a route without a fixed host
+  port and a health check); restarting the shared tunnel affects every site on it
 - [ ] H9: observe an automatic Devin compaction in the middle of a turn
 - [ ] `codex/`, `cursor/`, `trae/`: the MCP path is validated for wire
   correctness (H2) but not for a live client actually calling the
