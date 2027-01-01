@@ -48,7 +48,7 @@ No PROTOCOL-NOW block in the body — add one right after the header (START/END 
 - 1. Testable hypotheses (line 67)
 - 2. Phases (line 215)
 - 3. Incident log (line 352)
-- 4. Checklist for the next session (line 591)
+- 4. Checklist for the next session (line 596)
 
 ## Full-text search (do not read the whole body just to find one thing)
 Search tool installed with this hook: `/home/main/.claude/hooks/protocol-search.sh`.
@@ -583,7 +583,12 @@ silent after tool calls while it is unchanged; session start puts the project st
 first, stays under 9,500 characters and lists by path what did not fit.
 **Evidence:** real Claude Code run with 5 tool calls, before: 5 repeats and a truncated
 start; after: 0 repeats, 8,726 characters, and the state present again after `/compact`.
-4 new tests fail on the previous code. The Devin standalone hook is not changed.
+4 new tests fail on the previous code.
+**Devin (same day):** its installer registered in `~/.devin/hooks.v1.json`, which Devin only
+finds outside git repositories (0 of 123 recent sessions inside one had it). It now
+registers in `~/.config/devin/config.json`, skips what Devin already imports from Claude
+Code, and re-sends the header after `PostCompaction`. Real CLI runs: one session start
+and no repeat after 4 reads; `/compact` fired the event.
 **Lesson:** "the hook printed it" is not "the model received it"; check the transcript.
 
 ---

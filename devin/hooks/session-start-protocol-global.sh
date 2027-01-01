@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Global SessionStart hook for Devin CLI (~/.devin/hooks.v1.json).
+# Global SessionStart hook for Devin CLI (~/.config/devin/config.json).
 #
 # Same mechanism and the same output format as the Claude Code hook in
 # ../../claude/hooks/ — empirically confirmed compatible: pointing Devin's

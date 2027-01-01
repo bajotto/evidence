@@ -16,7 +16,8 @@ fi
 DEVIN_DIR="$HOME/.devin"
 DOCS_DIR="$DEVIN_DIR/evidence"
 HOOKS_DIR="$DEVIN_DIR/hooks"
-HOOKS_CONFIG="$DEVIN_DIR/hooks.v1.json"
+DEVIN_CONFIG="${XDG_CONFIG_HOME:-$HOME/.config}/devin/config.json"
+LEGACY_HOOKS="$DEVIN_DIR/hooks.v1.json"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 METHOD_DIR="$(cd "$SCRIPT_DIR/../method" && pwd)"
 
@@ -40,9 +41,10 @@ for doc in EVIDENCE.md ENFORCEMENT_MODEL.md ENFORCEMENT_CHECKLIST.md README_SESS
   fi
 done
 
-# 2. Copy the hook scripts
-for script in session-start-protocol-global.sh protocol-header.sh; do
-  cp "$SCRIPT_DIR/hooks/$script" "$HOOKS_DIR/$script"
+# 2. Copy the hook scripts. protocol-header.sh is the canonical one in method/.
+for source in "$SCRIPT_DIR/hooks/session-start-protocol-global.sh" "$METHOD_DIR/protocol-header.sh"; do
+  script="$(basename "$source")"
+  cp "$source" "$HOOKS_DIR/$script"
   chmod +x "$HOOKS_DIR/$script"
   echo "OK  $HOOKS_DIR/$script"
 done
@@ -55,43 +57,56 @@ if [ -f "$METHOD_DIR/protocol-search.sh" ]; then
   echo "OK  $HOOKS_DIR/protocol-search.sh"
 fi
 
-# 3. Merge into hooks.v1.json. This file's schema is NOT the same as
-#    Claude Code's settings.json: the event name is a top-level key, and
-#    each entry has "matcher" + "hooks". Preserves any existing hooks
-#    (including hooks for other events) and is idempotent.
-if [ ! -f "$HOOKS_CONFIG" ]; then
-  echo '{}' > "$HOOKS_CONFIG"
+# 3. Register in Devin's user config. NOT ~/.devin/hooks.v1.json: Devin only
+#    finds that file by walking up from the working directory to the repository
+#    root, so inside any git repository under $HOME it was never loaded.
+#    Devin also imports ~/.claude/settings.json; when the Claude Code Evidence
+#    hooks are there, registering them again would inject everything twice.
+CLAUDE_SETTINGS="$HOME/.claude/settings.json"
+mkdir -p "$(dirname "$DEVIN_CONFIG")"
+[ -f "$DEVIN_CONFIG" ] || echo '{"version": 1}' > "$DEVIN_CONFIG"
+
+CLAUDE_COVERS=false
+if [ -f "$CLAUDE_SETTINGS" ] \
+  && jq -e '[.hooks.SessionStart[]?.hooks[]?.command] | any(test("session-start-protocol-global"))' "$CLAUDE_SETTINGS" >/dev/null \
+  && jq -e '[.hooks.PostToolUse[]?.hooks[]?.command] | any(test("protocol-header"))' "$CLAUDE_SETTINGS" >/dev/null \
+  && ! jq -e '.read_config_from.claude == false' "$DEVIN_CONFIG" >/dev/null; then
+  CLAUDE_COVERS=true
 fi
 
-HOOK_CMD="bash $HOOKS_DIR/session-start-protocol-global.sh"
+# Drop earlier Evidence entries (every other hook is kept), then add ours.
+STRIP='def strip: with_entries(.value |= (map(.hooks |= map(select((.command // "") | test("(session-start-protocol-global|protocol-header)\\.sh") | not)))
+  | map(select((.hooks | length) > 0)))) | with_entries(select((.value | length) > 0));'
 
-TMP="$(mktemp)"
-jq --arg cmd "$HOOK_CMD" '
-  .SessionStart //= [] |
-  (
-    if ([.SessionStart[].hooks[]?.command] | index($cmd)) then
-      .
-    else
-      .SessionStart += [{
-        matcher: "",
-        hooks: [{ type: "command", command: $cmd, timeout: 15 }]
-      }]
+rewrite() { # FILE JQ-PROGRAM: keep a backup, keep the file mode, never write a partial file
+  local tmp
+  tmp="$(mktemp)"
+  jq --arg start "bash $HOOKS_DIR/session-start-protocol-global.sh" --arg header "bash $HOOKS_DIR/protocol-header.sh hook" \
+    --argjson covers "$CLAUDE_COVERS" "$STRIP $2" "$1" > "$tmp"
+  if ! cmp -s "$tmp" "$1"; then
+    cp -p "$1" "$1.bak-evidence"
+    cat "$tmp" > "$1"
+  fi
+  rm -f "$tmp"
+}
+
+rewrite "$DEVIN_CONFIG" '
+  def entry($cmd): {matcher: "", hooks: [{type: "command", command: $cmd, timeout: 15}]};
+  .hooks = ((.hooks // {}) | strip)
+  | if $covers then . else
+      .hooks.SessionStart += [entry($start)]
+      | .hooks.UserPromptSubmit += [entry($header)]
+      | .hooks.PostToolUse += [entry($header)]
     end
-  )
-' "$HOOKS_CONFIG" > "$TMP"
-mv "$TMP" "$HOOKS_CONFIG"
+  | .hooks.PostCompaction += [entry($header)]'
+[ -f "$LEGACY_HOOKS" ] && rewrite "$LEGACY_HOOKS" 'strip'
 
-PROMPT_CMD="bash $HOOKS_DIR/protocol-header.sh hook"
-POST_CMD="$PROMPT_CMD"
-TMP="$(mktemp)"
-jq --arg prompt "$PROMPT_CMD" --arg post "$POST_CMD" '
-  .UserPromptSubmit //= [] |
-  (if ([.UserPromptSubmit[].hooks[]?.command] | index($prompt)) then . else .UserPromptSubmit += [{matcher: "", hooks: [{type: "command", command: $prompt, timeout: 15}]}] end) |
-  .PostToolUse //= [] |
-  (if ([.PostToolUse[].hooks[]?.command] | index($post)) then . else .PostToolUse += [{matcher: "", hooks: [{type: "command", command: $post, timeout: 15}]}] end)
-' "$HOOKS_CONFIG" > "$TMP"
-mv "$TMP" "$HOOKS_CONFIG"
-echo "OK  $HOOKS_CONFIG (SessionStart, UserPromptSubmit, and PostToolUse hooks registered)"
+if [ "$CLAUDE_COVERS" = true ]; then
+  echo "OK  $DEVIN_CONFIG (Devin imports the Claude Code hooks; added only PostCompaction)"
+  echo "    Rerun this installer if you later remove the Claude Code hooks."
+else
+  echo "OK  $DEVIN_CONFIG (SessionStart, UserPromptSubmit, PostToolUse and PostCompaction)"
+fi
 
 echo
 echo "Done. Confirmed working pattern (tested against a real Devin CLI"

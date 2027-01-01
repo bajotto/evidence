@@ -453,6 +453,10 @@ def central_context(manifest, event="", session_id=""):
     return "\n".join(lines)
 
 
+def compaction_slug(session):
+    return "compacted-" + hashlib.sha256(session.encode()).hexdigest()[:32]
+
+
 def already_injected(data, path, text, event):
     """True when a PostToolUse would repeat exactly what this agent already has. Records what is about to be sent.
     Keyed by session and agent (a subagent starts without the header); without a session id nothing is remembered."""
@@ -487,10 +491,16 @@ def protocol_for(data):
 def hook():
     data = json.loads(os.environ.get("INPUT_JSON") or "{}")
     event = data.get("hook_event_name") or data.get("hookEventName") or ""
+    session = str(data.get("session_id") or "")
+    compactions = load_cache(compaction_slug(session)).get("n", 0) if session else 0
+    if event == "PostCompaction":  # Devin: the header may be gone from context, so the next tool call sends it again
+        if session:
+            save_cache(compaction_slug(session), {"n": compactions + 1})
+        return 0
     central_manifest = find_central_manifest(data.get("cwd") or os.getcwd())
     context = []
     if central_manifest:
-        text = central_context(central_manifest, event, str(data.get("session_id") or ""))
+        text = central_context(central_manifest, event, f"{session}@{compactions}" if compactions else session)
         if text:
             context.append(text)
             context.append(f"Central manifest: {central_manifest}")
@@ -502,7 +512,7 @@ def hook():
                 valid = check(path) == 0
             block = header_block(path.read_text(encoding="utf-8"))
             status = f"Header validation: {'PASS' if valid else 'FAIL'} — full protocol: {path}"
-            if already_injected(data, path, block + status, event):
+            if already_injected(data, path, f"{block}{status}{compactions}", event):
                 return 0  # unchanged since it was last sent: stay quiet instead of repeating it after every tool call
             context += [block, status]
     output = {"hookSpecificOutput": {"hookEventName": event or "UserPromptSubmit", "additionalContext": "\n".join(context)}}

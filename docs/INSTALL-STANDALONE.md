@@ -45,7 +45,7 @@ Pick the agent(s) you use. Scope differs: **global** adapters apply to every pro
 | Agent | Command (run from the checkout) | Scope | What it installs |
 |---|---|---|---|
 | Claude Code | `./claude/install.sh` | global | Copies `EVIDENCE.md` and `ENFORCEMENT_MODEL.md` to `~/.claude/`, hooks to `~/.claude/hooks/`, and merges `SessionStart`, `UserPromptSubmit` and `PostToolUse` into `~/.claude/settings.json` |
-| Devin CLI | `./devin/install.sh` | global | Same idea under `~/.devin/` and `~/.devin/hooks.v1.json` |
+| Devin CLI | `./devin/install.sh` | global | Scripts under `~/.devin/`, registered in `~/.config/devin/config.json` (reuses the Claude Code hooks when Devin imports them) |
 | Codex CLI | `./codex/install.sh` | global | Docs to `~/.codex/evidence/` and registers the `evidence` MCP server with `codex mcp add` |
 | Cursor | `./cursor/install.sh /abs/path/to/project` | project | `.cursor/rules/evidence.mdc` and `.cursor/mcp.json` |
 | Trae | `./trae/install.sh /abs/path/to/project` | project | `.trae/rules/evidence.md` and `.trae/mcp.json` |

@@ -131,7 +131,7 @@ EVIDENCE_PROTOCOL.md  ◄── source of truth    PostgreSQL ◄── source o
 ```
 
 - The **PROTOCOL-HEADER** is a small block (current phase, status, gates, indexes) generated from the body. It is what gets injected; the full body stays available through search (`protocol-search.sh hypotheses|incidents|phase|grep`) or the MCP tools.
-- After tool calls the Claude Code hook stays silent unless the header changed, in both modes (the Devin standalone hook still repeats it). In Team mode the protocol page shows which members are in sync.
+- After tool calls the Claude Code hook stays silent unless the header changed, in both modes and in Devin. In Team mode the protocol page shows which members are in sync.
 - Writes use an `expected_revision`; a stale write is rejected instead of overwriting another editor.
 
 ## Security model

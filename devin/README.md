@@ -11,7 +11,7 @@ reflects what was actually confirmed, not what was documented.
 
 Devin CLI reads project rules from **`.windsurf/rules/*.md`** (Windsurf's
 format — confirmed via `devin rules paths` and `devin rules list`), plus a
-**hook mechanism** (`~/.devin/hooks.v1.json`) structurally similar to
+**hook mechanism** (`~/.config/devin/config.json`) structurally similar to
 Claude Code's `SessionStart` hook.
 
 Both were tested for real, not simulated:
@@ -55,7 +55,7 @@ protocol edits.
 
 Installs the hook the same way [`../claude/install.sh`](../claude/install.sh)
 does for Claude Code: copies the method docs, installs the hook script,
-and merges the hook registration into `~/.devin/hooks.v1.json` (preserving
+and merges the hook registration into `~/.config/devin/config.json` (preserving
 anything already there, idempotent). If `ENFORCEMENT_CHECKLIST.md` or
 `README_SESSIONS.md` are also present in `method/`, they are installed and
 injected as optional operational context too.
