@@ -10,8 +10,8 @@ running record for the repo's own development, using
 This is the authoritative current-state summary. The full protocol body is the source of history and evidence.
 **Project:** evidence
 **Current phase:** 4
-**Last updated (body):** 2026-09-27
-**Current status (body):** Phase 4 (Monitor) — central service deployed to Coolify @ <lan-host> (LAN staging, HTTP opt-in); full token→MCP E2E passed (auth, admin gating, revisions, stale-write rejection, audit). Google IdP, HTTPS, live clients, real-project pilot still pending.
+**Last updated (body):** 2026-12-31
+**Current status (body):** Phase 4 (Monitor) — central service live on Coolify and answering over HTTPS; team log deployed (H8 a-c pass); hooks deliver the header within the size limit and only when it changes (H9 pass on Claude Code and Devin CLI); pilot with real people (H8 d) still pending. Google sign-in was not re-checked in this update.
 
 ## How to use this protocol
 1. Treat every claim as H0 (failure mode) vs H1 (expected result).
@@ -21,22 +21,25 @@ This is the authoritative current-state summary. The full protocol body is the s
 5. Read the full body before acting; this header intentionally does not replace history.
 
 ## Phase index (details are in the full body)
-- Phase 1 — Discovery (line 217)
-- Phase 2 — Pilot (line 228)
-- Phase 3 — Scale (line 241)
-- Phase 4 — Monitor (line 259)
+- Phase 1 — Discovery (line 257)
+- Phase 2 — Pilot (line 268)
+- Phase 3 — Scale (line 281)
+- Phase 4 — Monitor (line 299)
 - Current phase details: search the file for `Phase 4`.
 
 ## Now (maintained each session — trust this over the status line above)
-No PROTOCOL-NOW block in the body — add one right after the header (START/END comment markers named PROTOCOL-NOW).
+as of 2026-12-31
+- 2026-12-31: hooks fix for Claude Code and Devin published (971b37f, 9c00f0c); service answering after deploy.
+- Open: pilot with 3-5 real people (H8 d) not run; members must rerun the standalone installer to get the new hooks.
+- Open: mid-turn resend after a Devin compaction is covered by test only; a deploy leaves the service unavailable for a while.
 
 ## Recent log (newest last, line numbers are real file lines)
-- 2026-09-27 — HTTPS-only issuer check broke loopback staging (line 502)
-- 2026-09-27 — LAN/HTTP URLs rejected outside loopback (line 517)
-- 2026-09-27 — Keycloak tokens arrived without `sub` (line 534)
-- 2026-09-27 — protocol body silently discarded on write (line 547)
-- 2026-12-08 — committed test always failed, unnoticed (line 562)
-- 2026-12-31 — hooks flooded the context and truncated the session start (line 575)
+- 2026-09-27 — Keycloak tokens arrived without `sub` (line 574)
+- 2026-09-27 — protocol body silently discarded on write (line 587)
+- 2026-12-08 — committed test always failed, unnoticed (line 602)
+- 2026-12-31 — hooks flooded the context and truncated the session start (line 615)
+- 2026-12-31 — Devin's own hooks never ran inside repositories (line 630)
+- 2026-12-31 — the service is unavailable while a deploy swaps containers (line 644)
 
 ## Non-negotiable gates
 - Phase 1 is read-only discovery; Phase 2 must test 3–5 real cases.
@@ -45,10 +48,10 @@ No PROTOCOL-NOW block in the body — add one right after the header (START/END 
 - Do not claim production confirmation without running the confirming query.
 
 ## Body index
-- 1. Testable hypotheses (line 67)
-- 2. Phases (line 215)
-- 3. Incident log (line 352)
-- 4. Checklist for the next session (line 596)
+- 1. Testable hypotheses (line 76)
+- 2. Phases (line 255)
+- 3. Incident log (line 392)
+- 4. Checklist for the next session (line 655)
 
 ## Full-text search (do not read the whole body just to find one thing)
 Search tool installed with this hook: `/home/main/.claude/hooks/protocol-search.sh`.
@@ -59,8 +62,14 @@ Search tool installed with this hook: `/home/main/.claude/hooks/protocol-search.
 
 **Next action:** read the body, verify the current phase/status, then state the session start before acting.
 <!-- PROTOCOL-HEADER:END -->
-**Last updated:** 2026-09-27
-**Status:** Phase 4 (Monitor) — central service deployed to Coolify @ <lan-host> (LAN staging, HTTP opt-in); full token→MCP E2E passed (auth, admin gating, revisions, stale-write rejection, audit). Google IdP, HTTPS, live clients, real-project pilot still pending.
+<!-- PROTOCOL-NOW:START -->
+as of 2026-12-31
+- 2026-12-31: hooks fix for Claude Code and Devin published (971b37f, 9c00f0c); service answering after deploy.
+- Open: pilot with 3-5 real people (H8 d) not run; members must rerun the standalone installer to get the new hooks.
+- Open: mid-turn resend after a Devin compaction is covered by test only; a deploy leaves the service unavailable for a while.
+<!-- PROTOCOL-NOW:END -->
+**Last updated:** 2026-12-31
+**Status:** Phase 4 (Monitor) — central service live on Coolify and answering over HTTPS; team log deployed (H8 a-c pass); hooks deliver the header within the size limit and only when it changes (H9 pass on Claude Code and Devin CLI); pilot with real people (H8 d) still pending. Google sign-in was not re-checked in this update.
 
 ---
 
@@ -211,6 +220,37 @@ Search tool installed with this hook: `/home/main/.claude/hooks/protocol-search.
 - **Status:** ⏳ (a)-(c) pass locally (`method/service/test_team.py`,
   throwaway PostgreSQL 17, 82/82 service tests; header 7,369 characters with
   30 Now lines). Rehearsal on a local server with 5 scripted users (real MCP client over HTTP and the real session hook): 14/14 checks, starting from the previously committed schema; Team log page checked in a browser (desktop and phone width). A teammate's new entry reaches an agent at its next prompt, not mid-task. (d) with real people not run. Deployed 2026-12-31 (f351fd5); live read-only check through MCP passed (team_now, entry_list), no writes made to production. Backups (2026-12-31): an existing nightly encrypted dump on the database host covers this database (newest copy only); the off-site copy was failing because the receiving machine had never been set up, and after that setup all 12 expected sets were sent the same day; a fresh logical dump restored into a throwaway container matched row counts on 19/19 tables (the encrypted archive itself was not decrypted).
+
+### H9: the protocol reaches the model once, whole, without flooding the context
+- **H0 (null):** "the hook printed it" is enough: repeating the header after every
+  tool call is harmless and a large session start arrives complete.
+- **H1 (alternative):** in the transcript, the session start is complete and shows the
+  project state, and an unchanged header is not repeated after tool calls.
+- **Acceptance criterion:** measured in the client's own session record, not in the
+  hook's output: (a) 0 repeats after tool calls while unchanged; (b) session start
+  complete, with project state, under the client's limit; (c) the header is there again
+  after a compaction; (d) a changed header is sent again.
+- **Status:** ✅ 2026-12-31, on one machine.
+
+| Measure | Before | After |
+|---|---|---|
+| Claude Code 2.1, 5 tool calls: headers after tools | 5 (12,020 chars) | 0 |
+| Claude Code: session start that reached the model | 2,276 chars, cut, no project state | 8,726 chars, whole, with state |
+| Claude Code: after `/compact` | not measured | state present again |
+| Devin CLI 3000.15.14, headers after tools | 63 in 58 calls (session of 2026-12-08) | 0 in 4 calls |
+| Devin: session start on this machine | twice | once |
+| Devin without Claude hooks, inside a git repository | own hooks not loaded | start once, 0 repeats in 4 calls |
+| Devin: `/compact` (interactive) | not measured | `PostCompaction` fired, header present at the next prompt |
+
+  (d) by test and seen live once. Method: `claude -p` / `devin -p` with a synthetic or
+  this repository's protocol, then counting hook messages in the session record. Tests:
+  `claude/hooks/test-hooks.sh` 47/47 (4 of the new ones fail on the previous code),
+  `devin/test-install.sh` 13/13, protocol-header 17/17, search 19/19, central hooks 2/2,
+  28 Python tests. Service tests were not rerun (service code unchanged).
+  **Not validated:** a second machine or user; Devin resending mid-turn after an
+  automatic compaction (test only); Codex, Cursor and Trae (no hook in use there).
+
+---
 
 ## 2. Phases
 
@@ -573,29 +613,53 @@ passed, and the full suite went 74/74.
 the failure only surfaced because an unrelated change re-ran the suite.
 
 ### Incident: 2026-12-31 (m) — hooks flooded the context and truncated the session start
-**What happened:** in one long standalone session the PostToolUse hook injected the
-unchanged header 159 times (about 498,000 characters), and the SessionStart output
-(16.2 KB) reached the model only as a 2 KB preview, without the project state.
-**Root cause:** only central mode remembered what it had already sent; and Claude Code
-keeps at most 10,000 characters per hook output.
-**Fixed by:** standalone mode remembers a digest per session, agent and protocol and is
-silent after tool calls while it is unchanged; session start puts the project state
-first, stays under 9,500 characters and lists by path what did not fit.
-**Evidence:** real Claude Code run with 5 tool calls, before: 5 repeats and a truncated
-start; after: 0 repeats, 8,726 characters, and the state present again after `/compact`.
-4 new tests fail on the previous code.
-**Devin (same day):** its installer registered in `~/.devin/hooks.v1.json`, which Devin only
-finds outside git repositories (0 of 123 recent sessions inside one had it). It now
-registers in `~/.config/devin/config.json`, skips what Devin already imports from Claude
-Code, and re-sends the header after `PostCompaction`. Real CLI runs: one session start
-and no repeat after 4 reads; `/compact` fired the event.
+**What happened:** in one long standalone Claude Code session, at the time of diagnosis,
+the PostToolUse hook had injected the unchanged header 159 times (about 498,000
+characters; 176 times and 551,000 by the time the fix was installed), and the
+SessionStart output (16.2 KB) had reached the model only as a 2 KB preview, without the
+project state.
+**Root cause:** only central mode remembered what it had already sent; Claude Code keeps
+at most 10,000 characters per hook output.
+**Fixed by:** 971b37f. A digest per session, agent and protocol keeps tool calls silent
+while nothing changed. Session start puts the project state first, stays under 9,500
+characters and lists by path the global documents that did not fit.
+**Trade-off:** on a machine with large global documents, some are now only listed; reading
+them depends on the agent.
 **Lesson:** "the hook printed it" is not "the model received it"; check the transcript.
+
+### Incident: 2026-12-31 (n) — Devin's own hooks never ran inside repositories
+**What happened:** `devin/install.sh` registered in `~/.devin/hooks.v1.json`. Of sessions
+since 2026-10-01 with an Evidence session start, its script loaded in 22 outside git repositories
+and in 0 of 123 inside one. Where Claude Code hooks existed, Devin imported them instead,
+and the session start arrived twice.
+**Root cause:** that file is project-level: Devin finds it by walking up from the working
+directory to the repository root. The installer had been confirmed with a real prompt,
+but not from inside a repository.
+**Fixed by:** 9c00f0c. Registration in `~/.config/devin/config.json`, skipping what Devin
+already imports from Claude Code; one canonical `protocol-header.sh` instead of a stale
+copy; `PostCompaction` makes the header be sent again.
+**Lesson:** verify an installer where people work (inside a repository), and read which
+script actually ran, not only that the expected text appeared.
+
+### Incident: 2026-12-31 (o) — the service is unavailable while a deploy swaps containers
+**What happened:** right after the deploy of 971b37f the service answered 502; after
+9c00f0c it answered 530 for about 90 seconds after Coolify reported "finished", then 200.
+**Root cause:** not established. Container replacement with no overlap is the likely
+reason, not verified.
+**Not fixed.** Until it is: deploy at a quiet time and treat "finished" as not yet
+"answering"; poll `/health`.
+**Lesson:** a deploy is done when the health check passes, not when the deployer says so.
 
 ---
 
 ## 4. Checklist for the next session
 
 - [ ] Read this file in full, including the incident log, before acting
+- [ ] Run the H8 (d) pilot with 3-5 real people before calling the team log ready
+- [ ] Ask members to update: `git pull`, then `./claude/install.sh` (standalone Claude
+  Code) or `./devin/install.sh` (Devin); rerun the Devin one if Claude hooks are removed
+- [ ] Incident (o): find out why a deploy leaves the service unavailable
+- [ ] H9: observe an automatic Devin compaction in the middle of a turn
 - [ ] `codex/`, `cursor/`, `trae/`: the MCP path is validated for wire
   correctness (H2) but not for a live client actually calling the
   registered server end-to-end — if a way to drive a real Cursor, Codex
