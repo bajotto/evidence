@@ -10,7 +10,7 @@ running record for the repo's own development, using
 This is the authoritative current-state summary. The full protocol body is the source of history and evidence.
 **Project:** evidence
 **Current phase:** 4
-**Last updated (body):** 2026-12-31
+**Last updated (body):** 2027-01-02
 **Current status (body):** Phase 4 (Monitor) — central service live on Coolify and answering over HTTPS; team log deployed (H8 a-c pass); hooks deliver the header within the size limit and only when it changes (H9 pass on Claude Code and Devin CLI); pilot with real people (H8 d) still pending. Google sign-in was not re-checked in this update.
 
 ## How to use this protocol
@@ -28,18 +28,18 @@ This is the authoritative current-state summary. The full protocol body is the s
 - Current phase details: search the file for `Phase 4`.
 
 ## Now (maintained each session — trust this over the status line above)
-as of 2026-12-31
-- 2026-12-31: hooks fix for Claude Code and Devin published (971b37f, 9c00f0c); service answering after deploy.
+as of 2027-01-02
+- 2027-01-02: fix for encoded and cut-off secrets in vault_send responses is merged through PR #11; not yet confirmed in production.
 - Open: pilot with 3-5 real people (H8 d) not run; members must rerun the standalone installer to get the new hooks.
 - Open: mid-turn resend after a Devin compaction is covered by test only; a push to master deploys by itself, with a few seconds of 502.
 
 ## Recent log (newest last, line numbers are real file lines)
-- 2026-09-27 — Keycloak tokens arrived without `sub` (line 574)
 - 2026-09-27 — protocol body silently discarded on write (line 587)
 - 2026-12-08 — committed test always failed, unnoticed (line 602)
 - 2026-12-31 — hooks flooded the context and truncated the session start (line 615)
 - 2026-12-31 — Devin's own hooks never ran inside repositories (line 630)
 - 2026-12-31 — a 90 s outage wrongly attributed to the deploy (line 644)
+- 2027-01-02 — vault_send returned encoded or cut-off secrets (line 659)
 
 ## Non-negotiable gates
 - Phase 1 is read-only discovery; Phase 2 must test 3–5 real cases.
@@ -51,7 +51,7 @@ as of 2026-12-31
 - 1. Testable hypotheses (line 76)
 - 2. Phases (line 255)
 - 3. Incident log (line 392)
-- 4. Checklist for the next session (line 661)
+- 4. Checklist for the next session (line 673)
 
 ## Full-text search (do not read the whole body just to find one thing)
 Search tool installed with this hook: `/home/main/.claude/hooks/protocol-search.sh`.
@@ -63,12 +63,12 @@ Search tool installed with this hook: `/home/main/.claude/hooks/protocol-search.
 **Next action:** read the body, verify the current phase/status, then state the session start before acting.
 <!-- PROTOCOL-HEADER:END -->
 <!-- PROTOCOL-NOW:START -->
-as of 2026-12-31
-- 2026-12-31: hooks fix for Claude Code and Devin published (971b37f, 9c00f0c); service answering after deploy.
+as of 2027-01-02
+- 2027-01-02: fix for encoded and cut-off secrets in vault_send responses is merged through PR #11; not yet confirmed in production.
 - Open: pilot with 3-5 real people (H8 d) not run; members must rerun the standalone installer to get the new hooks.
 - Open: mid-turn resend after a Devin compaction is covered by test only; a push to master deploys by itself, with a few seconds of 502.
 <!-- PROTOCOL-NOW:END -->
-**Last updated:** 2026-12-31
+**Last updated:** 2027-01-02
 **Status:** Phase 4 (Monitor) — central service live on Coolify and answering over HTTPS; team log deployed (H8 a-c pass); hooks deliver the header within the size limit and only when it changes (H9 pass on Claude Code and Devin CLI); pilot with real people (H8 d) still pending. Google sign-in was not re-checked in this update.
 
 ---
@@ -655,6 +655,18 @@ made on the same day caused a second swap each time, and a documentation-only pu
 deployed although it had been reported as not deployed.
 **Rule:** do not request a deploy after pushing; check the deployment list and `/health`.
 Before blaming a deploy for an outage, read what else ran on the server at that second.
+
+### Incident: 2027-01-02 — vault_send returned encoded or cut-off secrets
+**What happened:** the response mask matched only the exact value. With a dummy
+value, a JSON-escaped, URL-encoded or reversed echo came back unmasked, and a
+response cut at 64 KB kept the beginning of a secret that crossed the limit.
+**Root cause:** one literal replace, applied after truncation; the only test
+echoed the plain value.
+**Fix:** mask the JSON, URL, HTML and base64 forms and drop a partial one at the
+cut. Tests added first (13 sub-cases failed before, 101/101 service tests pass
+after, throwaway PostgreSQL 17).
+**Still open by design:** other transforms, and a host that stores what it
+receives, can disclose a use-only secret. Not verified in production.
 
 ---
 
