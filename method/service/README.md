@@ -109,12 +109,15 @@ Before production use, configure and test Google sign-in, Keycloak client regist
   The generated MCP config references `${EVIDENCE_TOKEN}` by name; the token is never written to disk.
 - **Vault: secrets that are shared across projects and people.** A secret is an independent item (AES-256-GCM, key
   `VAULT_MASTER_KEY`, bound to the secret's id), owned by whoever created it. The owner shares it with any number of
-  projects and/or named users. A person can read it if they own it, if it was shared with them directly, or if they are
-  in a project it is shared with and either own that project or were granted the secret's category there. Only the
+  projects and/or named users. Each person has a level on each secret: **reveal** (sees the value), **use** (only `vault_send`), **blocked** (no
+  access, even when a category grants it), or **default**. The owner always reveals. With no explicit level, a person
+  reveals the secret only if it is shared with a project they are in and their category was granted there. A project
+  role (owner, editor, reader) grants nothing by itself, and owners need the category like everyone else. The owner or
+  an admin sets levels in the secret's **Access per person** table. Only the
   owner (or an admin) rotates, reshares or deletes it. The `evidence:admin` scope can manage but cannot read values
   unless it also qualifies through sharing. Every read is audited. Agents should use
   `EVIDENCE_TOKEN=... python3 evidence_install.py run --target . -- <command>`, which injects the secrets shared with the
-  project as environment variables without printing them. **Back up `VAULT_MASTER_KEY` separately; losing it loses every secret.**
+  project as environment variables without printing them. **Use-only secrets and `vault_send`.** A secret marked **Use only** is never returned to anyone: not by the UI reveal, `vault_get`, or `run`. Agents use it through the `vault_send` MCP tool, which fills `{{NAME}}` placeholders in the URL, headers or body on the server and returns only the response. The URL's host must be on that secret's **Allowed hosts** list (exact names, HTTPS on port 443, no redirects, non-public addresses refused, secret values masked in the response). Every use is audited as `vault.use` with names, method and host, never the value. Use-only secrets are the way to let an AI agent use a password without the person or the agent ever seeing it. **Back up `VAULT_MASTER_KEY` separately; losing it loses every secret.**
 - **Web UI** (`/ui`, enabled when `UI_SESSION_SECRET`, `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` are set).
   Login is Google OpenID Connect (code + PKCE, verified email required). A Google account may enter only if an admin
   created a user with that email, or it is listed in `ADMIN_EMAILS`. Every user gets **Secrets** (what they own or

@@ -313,7 +313,7 @@ python3 ~/evidence/evidence_install.py run --target . -- ./deploy.sh
 
 `--target` must be a repository already joined (it reads `.evidence/project.json`). The command inherits your environment plus the permitted secrets. Create, share and rotate secrets in the UI under **Secrets**; **Reveal** auto-hides after 30 seconds and every read is audited as `vault.read`.
 
-Who can read a secret: its owner; users it was shared with directly; and members of a project it is shared with if they own that project or were granted the secret's category there. Admins can manage access but cannot read values unless they qualify the same way.
+Who can read a secret: its owner; a person given the **reveal** level on it; members of a project it is shared with who were granted the secret's category there (project owners included); and members of a project granted research access to that project. A per-person level (**reveal**, **use**, **blocked**) overrides the project rules. **Use** level and **use-only** secrets are never returned: they work only through the `vault_send` MCP tool, and only toward the hosts the secret's owner allowed. Admins can manage access but cannot read values unless they qualify the same way.
 
 ---
 
@@ -342,7 +342,7 @@ Who can read a secret: its owner; users it was shared with directly; and members
 | `/api/vault/env` | bearer key | secrets as env for `run` |
 | `/install.py` | none | serves `evidence_install.py`, so a fresh machine can `curl -fsS https://<host>/install.py -o evidence_install.py` instead of cloning |
 
-**MCP tools:** `protocol_get`, `protocol_header`, `protocol_search`, `protocol_patch` (one exact-string replacement, same revision rules), `protocol_update` (needs `expected_revision`; a stale write is rejected, re-read and retry), `protocol_approve_phase`, `protocol_set_phase_gate` (owner), `protocol_create_project`, `protocol_join`, `protocol_identity`, `protocol_projects_list`, `protocol_add_member`, `protocol_remove_member`, `protocol_members_list`, `protocol_audit_history`, `protocol_revision_history`, `protocol_sync_status`. Vault tools: `vault_list`, `vault_get`, `vault_put`, `vault_share`, `vault_delete`, `vault_categories`, `vault_set_member_categories`. Roles: `owner`, `editor`, `reader`; the last owner cannot be removed.
+**MCP tools:** `protocol_get`, `protocol_header`, `protocol_search`, `protocol_patch` (one exact-string replacement, same revision rules), `protocol_update` (needs `expected_revision`; a stale write is rejected, re-read and retry), `protocol_approve_phase`, `protocol_set_phase_gate` (owner), `protocol_create_project`, `protocol_join`, `protocol_identity`, `protocol_projects_list`, `protocol_add_member`, `protocol_remove_member`, `protocol_members_list`, `protocol_audit_history`, `protocol_revision_history`, `protocol_sync_status`. Vault tools: `vault_list`, `vault_get`, `vault_put`, `vault_share`, `vault_delete`, `vault_send`, `vault_categories`, `vault_set_member_categories`. Roles: `owner`, `editor`, `reader`; the last owner cannot be removed.
 
 **Hook tuning (client side):** `EVIDENCE_HOOK_CACHE_TTL` (default 60 s) and `EVIDENCE_HOOK_TIMEOUT` (default 3 s). Offline, the hook shows the last copy marked stale.
 
