@@ -6,7 +6,10 @@ Store.vault_send checks each secret's host allowlist and audits the use before a
 
 from __future__ import annotations
 
+import base64
+import html
 import ipaddress
+import json
 import re
 import socket
 import urllib.error
@@ -53,6 +56,42 @@ def check_destination(host: str) -> None:
             raise ValueError("host resolves to a non-public address")
 
 
+def encodings(value: str) -> set[str]:
+    """The forms a host commonly echoes a value in. Not exhaustive: a host can transform it in any way."""
+    forms = {value, html.escape(value), html.escape(value, quote=False)}
+    for ascii_only in (True, False):
+        escaped = json.dumps(value, ensure_ascii=ascii_only)[1:-1]
+        for text in (escaped, escaped.replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")):
+            forms |= {text, text.replace("/", "\\/")}
+    for text in (urllib.parse.quote(value, safe=""), urllib.parse.quote(value), urllib.parse.quote_plus(value)):
+        forms |= {text, re.sub("%[0-9A-F]{2}", lambda m: m.group().lower(), text)}
+    for encode in (base64.b64encode, base64.urlsafe_b64encode):
+        text = encode(value.encode()).decode()
+        forms |= {text, text.rstrip("=")}
+    return forms
+
+
+def _cut_off(text: str, form: str) -> int:
+    """Length of the longest beginning of `form` that `text` ends with."""
+    at = text.find(form[:1], max(0, len(text) - len(form) + 1))
+    while at != -1 and not form.startswith(text[at:]):
+        at = text.find(form[:1], at + 1)
+    return 0 if at == -1 else len(text) - at
+
+
+def mask(text: str, secret_values: dict[str, str], truncated: bool = False) -> str:
+    """Replace every known form of each secret; in a truncated text, also drop a form cut off at the end."""
+    forms = sorted(((form, name) for name, value in secret_values.items() if value for form in encodings(value)),
+                   key=lambda item: -len(item[0]))  # longest first, so a shorter form cannot split a longer one
+    for form, name in forms:
+        text = text.replace(form, f"[secret {name}]")
+    if truncated:
+        text = text.rstrip("\ufffd")  # a character cut in half would hide the partial value before it
+        cut = max((_cut_off(text, form) for form, _ in forms), default=0)
+        text = text[:len(text) - cut]
+    return text
+
+
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: ARG002
         return None  # a redirect could move a secret to another host: return it to the caller unfollowed
@@ -84,8 +123,5 @@ def send(method: str, url: str, headers: dict[str, str], body: str, secret_value
         raise ValueError(f"request failed: {type(exc).__name__}") from None
     truncated = len(raw) > MAX_RESPONSE_BYTES
     text = raw[:MAX_RESPONSE_BYTES].decode("utf-8", "replace")
-    for name, value in sorted(secret_values.items(), key=lambda item: -len(item[1])):
-        if value:
-            text = text.replace(value, f"[secret {name}]")
-            ctype = ctype.replace(value, f"[secret {name}]")
-    return {"status": status, "content_type": ctype, "body": text, "truncated": truncated}
+    return {"status": status, "content_type": mask(ctype, secret_values),
+            "body": mask(text, secret_values, truncated), "truncated": truncated}

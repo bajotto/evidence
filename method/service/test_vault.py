@@ -1,8 +1,12 @@
 from __future__ import annotations
 
 import base64
+import html
+import json
 import os
+import re
 import unittest
+import urllib.parse
 import uuid
 
 from cryptography.exceptions import InvalidTag
@@ -413,6 +417,67 @@ class BrokerUnitTests(unittest.TestCase):
         self.assertIn("[secret API_TOKEN]", out["body"])
         self.assertEqual(FakeOpener.seen.get_header("Authorization"), "Bearer s3cret-token-value")
         self.assertIsNone(vault_broker._NoRedirect().redirect_request(None, None, 302, "", {}, "https://evil.test/"))
+
+    def _send_echoing(self, echoed: bytes, value: str) -> dict:
+        from method.service import vault_broker
+
+        class FakeResponse:
+            status = 200
+            headers = {"Content-Type": "text/plain"}
+
+            def read(self, n=-1):
+                return echoed[:n] if n >= 0 else echoed
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+        class FakeOpener:
+            def open(self, request, timeout):
+                return FakeResponse()
+
+        real_opener, real_check = vault_broker.urllib.request.build_opener, vault_broker.check_destination
+        vault_broker.urllib.request.build_opener = lambda *handlers: FakeOpener()
+        vault_broker.check_destination = lambda host: None
+        try:
+            return vault_broker.send("GET", "https://api.example.com/v1", {}, "", {"API_TOKEN": value})
+        finally:
+            vault_broker.urllib.request.build_opener, vault_broker.check_destination = real_opener, real_check
+
+    def test_encoded_echoes_of_a_secret_are_masked(self):
+        value = 'dummy/va"lu\\e <&> \u00e9+1'  # every character some encoder rewrites
+        quoted = urllib.parse.quote(value, safe="")
+        echoes = {
+            "plain": value,
+            "json": json.dumps(value)[1:-1],
+            "json, non-ascii kept": json.dumps(value, ensure_ascii=False)[1:-1],
+            "json, slashes escaped": json.dumps(value)[1:-1].replace("/", "\\/"),
+            "json, html characters escaped": json.dumps(value)[1:-1].replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026"),
+            "url": quoted,
+            "url, slash kept": urllib.parse.quote(value),
+            "url, lowercase hex": re.sub("%[0-9A-F]{2}", lambda m: m.group().lower(), quoted),
+            "form": urllib.parse.quote_plus(value),
+            "base64": base64.b64encode(value.encode()).decode(),
+            "base64url, unpadded": base64.urlsafe_b64encode(value.encode()).decode().rstrip("="),
+            "html": html.escape(value),
+        }
+        for label, echoed in echoes.items():
+            with self.subTest(encoding=label):
+                out = self._send_echoing(f"<{echoed}>".encode(), value)
+                self.assertEqual(out["body"], "<[secret API_TOKEN]>")
+
+    def test_truncation_does_not_leave_part_of_a_secret(self):
+        from method.service import vault_broker
+
+        value = "dummy-secret-\u00e9-0123456789"
+        limit = vault_broker.MAX_RESPONSE_BYTES
+        for kept in (6, 14):  # the second cut falls inside the two bytes of the accented character
+            with self.subTest(kept=kept):
+                out = self._send_echoing(b"x" * (limit - kept) + value.encode(), value)
+                self.assertTrue(out["truncated"])
+                self.assertEqual(out["body"], "x" * (limit - kept))
 
 
 @unittest.skipUnless(CONNINFO, "set EVIDENCE_TEST_CONNINFO to an isolated PostgreSQL test database")
