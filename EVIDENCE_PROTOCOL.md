@@ -29,7 +29,7 @@ This is the authoritative current-state summary. The full protocol body is the s
 
 ## Now (maintained each session — trust this over the status line above)
 as of 2027-01-02
-- 2027-01-02: fix for encoded and cut-off secrets in vault_send responses is in a pull request, not merged or deployed.
+- 2027-01-02: fix for encoded and cut-off secrets in vault_send responses is merged through PR #11; not yet confirmed in production.
 - Open: pilot with 3-5 real people (H8 d) not run; members must rerun the standalone installer to get the new hooks.
 - Open: mid-turn resend after a Devin compaction is covered by test only; a push to master deploys by itself, with a few seconds of 502.
 
@@ -64,7 +64,7 @@ Search tool installed with this hook: `/home/main/.claude/hooks/protocol-search.
 <!-- PROTOCOL-HEADER:END -->
 <!-- PROTOCOL-NOW:START -->
 as of 2027-01-02
-- 2027-01-02: fix for encoded and cut-off secrets in vault_send responses is in a pull request, not merged or deployed.
+- 2027-01-02: fix for encoded and cut-off secrets in vault_send responses is merged through PR #11; not yet confirmed in production.
 - Open: pilot with 3-5 real people (H8 d) not run; members must rerun the standalone installer to get the new hooks.
 - Open: mid-turn resend after a Devin compaction is covered by test only; a push to master deploys by itself, with a few seconds of 502.
 <!-- PROTOCOL-NOW:END -->
